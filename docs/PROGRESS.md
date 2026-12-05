@@ -2,16 +2,16 @@
 
 ## Status
 
-| Phase | Scope                            | State                                                      |
-| ----- | -------------------------------- | ---------------------------------------------------------- |
-| 0     | Foundation, tooling, ADRs 1–6    | **Done**                                                   |
-| 1     | Part 1.1 schema                  | **Done**                                                   |
-| 2     | Part 1.2 technical documentation | **Done**                                                   |
-| 2.A   | Phase 2 amendments (pre-Phase 3) | **Done**                                                   |
-| 3     | Part 1.3 critique + amendments   | **Done**                                                   |
-| 4     | Part 2.1 API resolvers           | **In progress** (Tasks 1–3 done, Task 4 done, Task 5 next) |
-| 5     | Part 2.2 Web board               | **Done** (code + docs)                                     |
-| 6–8   | See `docs/PLAN.md`               | Not started                                                |
+| Phase | Scope                            | State                  |
+| ----- | -------------------------------- | ---------------------- |
+| 0     | Foundation, tooling, ADRs 1–6    | **Done**               |
+| 1     | Part 1.1 schema                  | **Done**               |
+| 2     | Part 1.2 technical documentation | **Done**               |
+| 2.A   | Phase 2 amendments (pre-Phase 3) | **Done**               |
+| 3     | Part 1.3 critique + amendments   | **Done**               |
+| 4     | Part 2.1 API resolvers           | **Done** (Tasks 1–9)   |
+| 5     | Part 2.2 Web board               | **Done** (code + docs) |
+| 6–8   | See `docs/PLAN.md`               | Not started            |
 
 ---
 
@@ -493,7 +493,7 @@ All Phase 3 amendment gates pass. Ready for Phase 4.
 
 ## Phase 4 — Part 2.1 Backend (API resolvers, services, DataLoaders, hardening)
 
-### Completed so far (Tasks 1–2 of 9)
+### Completed (Tasks 1–9)
 
 **Task 1: Auth context & JWT verification** (commit d164bdf)
 
@@ -579,10 +579,49 @@ request via a `WeakMap<YogaContext, RequestLoaders>`.
 - Fixed: response body never flushed under Node 24; authenticated requests leaked open transactions
 - New `tests/hardening.test.ts` (13 tests) over the real HTTP pipeline
 
-### Next task
+### Task 7: Role matrix — **Done** (commit feabc67)
 
-Task 7: Role matrix — extend the existing `services/authorization.ts` (no duplicate `policy.ts`)
-and add the 4×18 role×action test matrix.
+- `services/authorization.ts` is the single ADR 0008 matrix (role → allowed actions);
+  `canPerform` and `authorizeOrgAction` are the only role comparisons in the service layer.
+- Closed the enforcement gaps: last-owner trigger (`23514`) now maps to `CONFLICT`; comment
+  delete distinguishes own vs any; `inviteMember` is owner/admin only.
+- `tests/policy.test.ts` exercises the full matrix (role × action) plus cross-org denial.
+
+### Task 8: Comprehensive tests — **Done** (commit d7fcf62)
+
+- 8 new test files + 2 helpers (`tests/helpers/http.ts`, `fixtures.ts`): cross-tenant (13),
+  N+1 (3), cursor (9), pagination (2), conflict (5), alias abuse (2), auth edge (8), filters
+  (10) — **52 new API tests**, API suite 160 → 212.
+- N+1 test asserts exactly 5 business statements for 100 tasks (and the same count at 10),
+  independent of page size; the project-filtered path is bounded at 7.
+- Rate limiting was already covered by `tests/hardening.test.ts`; no duplicate file.
+- Bug found and fixed: `SELECT app.rank_initial_positions(1)[1]` needed parentheses around the
+  function expression. Before the fix, creating or moving a task into an empty column raised a
+  syntax error that surfaced as `INTERNAL`; the one-line production change is in
+  `repositories/tasks.ts`.
+
+### Task 9: ADRs and design decisions - **Done** (commit 7027a80)
+
+- `docs/adr/0018-keyset-pagination.md`, `0019-cursor-format.md`, `0020-aggregation-approach.md`
+  (0017 is the Phase 5 web ADR).
+- `apps/api/DESIGN_DECISIONS.md` — 280 prose words by `scripts/wordcount.mjs`.
+- `docs/FUTURE_WORK.md`: rank retry, alias/cost limit, org cap and pool timeouts marked done with
+  commits; four Phase 4 follow-ups added (`membersCanInvite` inert, per-process rate limits,
+  dual `graphql` realms, `listComments`/`listActivity` RLS-only).
+- `part1/schema.graphql` header now names the ADRs in comments only; no SDL semantics changed.
+
+### Final Phase 4 gates (run 2026-12-05, this machine)
+
+| Gate         | Command                                   | Result                                                                  |
+| ------------ | ----------------------------------------- | ----------------------------------------------------------------------- |
+| Lint         | `npm run lint`                            | 0 errors, 0 warnings                                                    |
+| Format       | `npm run format:check`                    | clean                                                                   |
+| Typecheck    | `npm run typecheck`                       | clean (api, web)                                                        |
+| Tests        | `npm test`                                | **229 passed** (API 212 / 21 files + web 17 / 5 files)                  |
+| Build        | `npm run build`                           | api `tsc` + web Vite 907.94 kB / 268.15 kB gzip (existing size warning) |
+| Schema drift | `npm run schema:check`                    | `part1/schema.sql matches the migrations.`                              |
+| Prod audit   | `npm audit --omit=dev --audit-level=high` | 0 vulnerabilities                                                       |
+| Compose      | `docker compose config --quiet`           | valid                                                                   |
 
 ---
 
@@ -590,9 +629,9 @@ and add the 4×18 role×action test matrix.
 
 ### Status
 
-Phase 4 (API resolvers) is in progress by a parallel agent. Phase 5 web board
-components are already built and tested. This entry records the Phase 5 documentation
-deliverable added in advance.
+Phase 4 (API resolvers, services, hardening) is **complete** — see the Phase 4 section above.
+Phase 5 web board components are already built and tested. This entry records the Phase 5
+documentation deliverable added in advance.
 
 ### Done
 

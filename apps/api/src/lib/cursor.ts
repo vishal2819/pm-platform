@@ -13,12 +13,12 @@ export interface DecodedCursor {
 }
 
 function getCursorSecret(): string {
-  const configured = process.env.CURSOR_HMAC_SECRET ?? process.env.JWT_SECRET;
-  if (configured && configured.length >= 16) {
+  const configured = process.env.CURSOR_HMAC_SECRET;
+  if (configured && configured.length >= 32) {
     return configured;
   }
   if (process.env.NODE_ENV === 'production') {
-    throw new Error('CURSOR_HMAC_SECRET or JWT_SECRET must be configured in production');
+    throw new Error('CURSOR_HMAC_SECRET must be at least 32 characters in production');
   }
   // Local/unit-test fallback when tests invoke cursor helpers without env bootstrap.
   return 'local-dev-cursor-hmac-secret-key';

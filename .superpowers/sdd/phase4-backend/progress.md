@@ -9,7 +9,10 @@ BASE commit: b6bfc90
 - Task 3: complete (commit 7e15a6e) — Business logic layer (tasks, projects, orgs, memberships, labels, invitations, comments, activity, DataLoaders)
 - Task 4: complete (in 7e15a6e) — DataLoaders per request
 - Task 5: complete (commit c4ad4f6) — Thin resolvers (7 queries + 23 mutations, per-request loader cache, connection/totalCount)
-- Task 6: complete (uncommitted, gates green) — Hardening (introspection, masking, rate limits, body limit, CORS, headers, pino, pool timeouts)
+- Task 6: complete (commit 9ef52de) — Hardening (introspection, masking, rate limits, body limit, CORS, headers, pino, pool timeouts)
+- Task 7: complete (commit feabc67) — ADR 0008 matrix enforced; 75-cell/ownership/integration tests
+- Task 8: complete (commit d7fcf62) — 52 new integration tests (cross-tenant, N+1, cursor, pagination, conflict, filters, auth edges); fixed rank_initial_positions SQL
+- Task 9: complete (commit 7027a80) — ADRs 0018–0020, DESIGN_DECISIONS, FUTURE_WORK/PROGRESS; cursor secret validated in env
 
 ## Tasks
 

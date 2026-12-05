@@ -24,6 +24,9 @@
 #   checks so callers get useful errors; the database is the backstop.
 # * `viewerRole` is informational for the UI; server authorization never trusts it.
 #
+# Design rationale lives in `docs/adr/`: 0004 multi-tenancy, 0008 role matrix, 0016 bounded
+# queries, 0018 keyset pagination, 0019 cursor format, 0020 live aggregation.
+#
 # Filter semantics
 # ----------------
 # * Omitted list (`statusIds`, `assigneeIds`, `priorities`, `labelIds`) or an empty list means

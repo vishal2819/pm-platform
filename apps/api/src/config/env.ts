@@ -14,6 +14,13 @@ const envSchema = z.object({
   JWT_ISSUER: z.string().min(1),
   JWT_AUDIENCE: z.string().min(1),
 
+  // Dedicated from JWT_SECRET so rotating one does not invalidate the other. The local
+  // default exists for tests that boot without a full .env; production must override it.
+  CURSOR_HMAC_SECRET: z
+    .string()
+    .min(32, 'CURSOR_HMAC_SECRET must be at least 32 characters')
+    .default('dev-only-cursor-hmac-secret-32-chars-min'),
+
   WEB_ORIGIN: z.url(),
 
   // Hardening budgets. Defaults mirror the security brief; override for tuning or tests.
