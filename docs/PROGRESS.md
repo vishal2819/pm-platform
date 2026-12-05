@@ -131,21 +131,46 @@ activity/settings, RLS policies, indexes with justifications, `part1/schema.grap
 1. `tasks(projectId: ID, …)` makes the project filter optional; `taskSummary` does the same.
    Tested with an overdue query spanning two organizations.
 2. Status management is complete in the contract: `updateStatus`, `reorderStatus`,
-   `deleteStatus` with a mandatory reassignment rule and last-status protection.
-3. Label CRUD (`createLabel`, `updateLabel`, `deleteLabel`), `Organization.labels` and
+   `deleteStatus` with a mandatory reassignment rule and last-status protection.3. Label CRUD (`createLabel`, `updateLabel`, `deleteLabel`), `Organization.labels` and
    `TaskFilter.labelIds`.
-4. `Organization.viewerRole` exposes the caller's role for UI gating (never trusted server-side).
-5. `moveTask` takes explicit `BEFORE`/`AFTER` placement and `expectedVersion`. `tasks.version`
+3. `Organization.viewerRole` exposes the caller's role for UI gating (never trusted server-side).
+4. `moveTask` takes explicit `BEFORE`/`AFTER` placement and `expectedVersion`. `tasks.version`
    is bumped by a trigger; stale writes affect zero rows and become `CONFLICT`. ADR 0011 no
    longer claims a literal one-row write.
-6. `invitations` table + `Invitation` type. `inviteMember` never joins `users`, returns the same
+5. `invitations` table + `Invitation` type. `inviteMember` never joins `users`, returns the same
    shape for every email, and is therefore not an enumeration oracle.
-7. `Organization.members`/`projects` are connections. `totalCount` is nullable and resolved
+6. `Organization.members`/`projects` are connections. `totalCount` is nullable and resolved
    only when selected; the SDL header states that nested `first` values multiply.
-8. Last-owner invariant is enforced by a trigger (not only the policy matrix), with a test.
+7. Last-owner invariant is enforced by a trigger (not only the policy matrix), with a test.
    Search is capped at 2–100 chars, escapes `%/_/\\`, and is backed by a trigram index.
-9. The SDL header documents inclusive date bounds, null-vs-omitted filters, empty-list
+8. The SDL header documents inclusive date bounds, null-vs-omitted filters, empty-list
    semantics, overdue, search limits and every `extensions.code`.
+
+### RLS review amendments (same day, before Phase 2)
+
+1. **Policies split per command** (`0002` rewritten): 39 policies — every SELECT reads for any
+   member; INSERT/UPDATE/DELETE are gated by `app.can_write` / `app.can_admin` / `app.is_owner`
+   helpers mirroring ADR 0008. No `FOR ALL` policy remains.
+2. **`organizations` has no DELETE policy** for `pm_app`; tenant deletion is out-of-band only.
+   `users` has no INSERT/DELETE either.
+3. **Author/actor integrity**: `activity_log` INSERT requires `actor_id = app.current_user_id()`
+   (NULL allowed for system events); `comments` INSERT requires `author_id = current user`;
+   comment update/delete = author or admin+.
+4. **Invitations are admin+ only** (a member must not learn who was invited).
+5. **Audit survives deletion**: `activity_log.task_id` is now nullable with
+   `ON DELETE SET NULL (task_id)` — a hard delete of a task keeps its audit rows. Decision
+   recorded in ADR 0014; SDL `ActivityEntry.task` is nullable.
+6. **All `app` helpers pin `search_path = pg_catalog, public, pg_temp`** (pg_temp last) and are
+   owned by `pm_owner`; `app.current_org_ids()` carries `ROWS 10` (scalar helpers can't take
+   `ROWS` — Postgres error 22023). Verified in `docs/benchmarks/rls-evidence.md` with the
+   requested `pg_policies` / `\df+ app.*` output.
+7. **`SECURITY.md`**: "GUC impersonation via SQL injection" added as an explicit residual risk
+   (parameterised-only SQL + `eslint-plugin-security` + spoofed-`actor_id` test); `createOrganization`
+   noted as the only tenant-minting path, rate-limited at the service layer in Phase 4.
+8. **Tests** (`apps/api/tests/rls-rbac.test.ts` + updated invitation test): viewer cannot update
+   memberships/settings or delete the org, cannot read invitations or create comments; member can
+   write tasks but cannot mint projects or escalate; admin cannot touch the owner row; spoofed
+   `actor_id` rejected; NULL actor allowed; task delete keeps activity rows. 32 API tests pass.
 
 ### Decisions (with receipts)
 
@@ -168,20 +193,24 @@ activity/settings, RLS policies, indexes with justifications, `part1/schema.grap
 
 ### RLS facts proven by tests (not asserted by prose)
 
-| Claim                                               | Test                                                                             |
-| --------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Member sees both teammates in a shared org          | `tests/rls.test.ts` → visible user set                                           |
-| Member sees no user or membership from another org  | same file → set equality + negatives                                             |
-| Multi-org user reads both orgs in one statement     | `reads across every organization…`                                               |
-| Cross-tenant INSERT is rejected by the database     | `rejects writes into an organization…` (`row-level security`)                    |
-| Unset identity returns zero tenant rows             | `returns no tenant rows when the identity is unset`                              |
-| Identity does not leak across pooled requests       | `does not leak the identity across pooled connections`                           |
-| `create_organization` writes org + owner + settings | `creates an organization and its first owner membership atomically`              |
-| Overdue tasks span projects and organizations       | `tests/phase1-amendments.test.ts` → cross-project query                          |
-| Stale task writes are rejected                      | same file → optimistic-concurrency test                                          |
-| Last owner cannot be demoted or removed             | same file → last-owner test (trigger)                                            |
-| Invitations do not cross organizations              | same file → invitation visibility                                                |
-| Same app role, manual check on seed                 | consultant sees 3 orgs / 2,400 tasks; `owner@acme.test` sees 1 org / 2,100 tasks |
+| Claim                                                             | Test                                                                             |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Member sees both teammates in a shared org                        | `tests/rls.test.ts` → visible user set                                           |
+| Member sees no user or membership from another org                | same file → set equality + negatives                                             |
+| Multi-org user reads both orgs in one statement                   | `reads across every organization…`                                               |
+| Cross-tenant INSERT is rejected by the database                   | `rejects writes into an organization…` (`row-level security`)                    |
+| Unset identity returns zero tenant rows                           | `returns no tenant rows when the identity is unset`                              |
+| Identity does not leak across pooled requests                     | `does not leak the identity across pooled connections`                           |
+| `create_organization` writes org + owner + settings               | `creates an organization and its first owner membership atomically`              |
+| Overdue tasks span projects and organizations                     | `tests/phase1-amendments.test.ts` → cross-project query                          |
+| Stale task writes are rejected                                    | same file → optimistic-concurrency test                                          |
+| Last owner cannot be demoted or removed                           | same file → last-owner test (trigger)                                            |
+| Invitations are admin+ only, never cross organizations            | `tests/rls-rbac.test.ts` → invitation visibility                                 |
+| Viewer is read-only at the DB (no membership/settings/org writes) | `tests/rls-rbac.test.ts` → viewer is read-only                                   |
+| No one can delete an organization via `pm_app`                    | same file → no DELETE policy; owner attempt returns 0 rows                       |
+| Spoofed `actor_id` rejected; NULL actor allowed                   | same file → `activity_log integrity`                                             |
+| Deleting a task keeps its activity rows                           | same file → `ON DELETE SET NULL (task_id)`                                       |
+| Same app role, manual check on seed                               | consultant sees 3 orgs / 2,400 tasks; `owner@acme.test` sees 1 org / 2,100 tasks |
 
 ### Gates (run 2026-12-05, this machine)
 
@@ -192,7 +221,7 @@ activity/settings, RLS policies, indexes with justifications, `part1/schema.grap
 | Lint          | `npm run lint`                            | pass (0 errors, 0 warnings)                       |
 | Format        | `npm run format:check`                    | pass                                              |
 | Typecheck     | `npm run typecheck`                       | pass (api, web)                                   |
-| Tests         | `npm test`                                | API 21 passed, web 1 passed                       |
+| Tests         | `npm test`                                | API 32 passed, web 1 passed                       |
 | Build         | `npm run build`                           | api `tsc` + web Vite build pass                   |
 | Schema export | `npm run schema:export`                   | wrote `part1/schema.sql` (`pg_dump` in container) |
 | Schema drift  | `npm run schema:check`                    | matches the migrations (gate now non-empty)       |
@@ -206,8 +235,11 @@ activity/settings, RLS policies, indexes with justifications, `part1/schema.grap
   script generates its own controlled data.
 - **No user INSERT policy.** Sign-up is out of scope; `users` can be updated only by themselves.
   A production `app.create_user` would mirror `app.create_organization`.
-- **Membership writes are tenant-scoped at the DB, role-scoped only in the service layer.**
-  Documented in ADR 0004; Phase 4 adds the RBAC enforcement and GraphQL negative tests.
+- **Membership writes are tenant- and role-scoped at the DB** (per-command policies, ADR 0004).
+  The service layer repeats the checks for useful error messages; Phase 4 adds the GraphQL
+  negative tests.
+- **`createOrganization` rate limit is a service-layer control, not yet built** (Phase 4). The
+  SDL documents it; the DB has no quota.
 - **Invitation acceptance is contract-only.** `acceptInvitation` exists in the SDL; the token
   flow, email delivery and rate limiting are Phase 4/9 work. The table, hash and RLS are in place.
 - **No down migrations.** Deliberate (ADR 0006); local reset is `docker compose down -v`.

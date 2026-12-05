@@ -1,0 +1,9 @@
+bump_version|pm_owner|f|{"search_path=pg_catalog, public, pg_temp"}
+can_admin|pm_owner|t|{"search_path=pg_catalog, public, pg_temp"}
+can_write|pm_owner|t|{"search_path=pg_catalog, public, pg_temp"}
+create_organization|pm_owner|t|{"search_path=pg_catalog, public, pg_temp"}
+current_org_ids|pm_owner|t|{"search_path=pg_catalog, public, pg_temp"}
+current_user_id|pm_owner|f|{"search_path=pg_catalog, public, pg_temp"}
+enforce_last_owner|pm_owner|t|{"search_path=pg_catalog, public, pg_temp"}
+is_owner|pm_owner|t|{"search_path=pg_catalog, public, pg_temp"}
+member_role|pm_owner|t|{"search_path=pg_catalog, public, pg_temp"}

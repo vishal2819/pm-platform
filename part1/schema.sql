@@ -84,7 +84,7 @@ CREATE TYPE public.status_category AS ENUM (
 
 CREATE FUNCTION app.bump_version() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO 'pg_catalog', 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 BEGIN
   NEW.version = OLD.version + 1;
@@ -93,12 +93,34 @@ END;
 $$;
 
 --
+-- Name: can_admin(uuid); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.can_admin(p_organization_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+    AS $$
+  SELECT app.member_role(p_organization_id) IN ('owner', 'admin')
+$$;
+
+--
+-- Name: can_write(uuid); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.can_write(p_organization_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+    AS $$
+  SELECT app.member_role(p_organization_id) IN ('owner', 'admin', 'member')
+$$;
+
+--
 -- Name: create_organization(text, text); Type: FUNCTION; Schema: app; Owner: -
 --
 
 CREATE FUNCTION app.create_organization(p_name text, p_slug text) RETURNS uuid
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO 'pg_catalog', 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 DECLARE
   v_user uuid := app.current_user_id();
@@ -122,8 +144,8 @@ $$;
 --
 
 CREATE FUNCTION app.current_org_ids() RETURNS SETOF uuid
-    LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO 'pg_catalog', 'public'
+    LANGUAGE sql STABLE SECURITY DEFINER ROWS 10
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
   SELECT m.organization_id
   FROM public.memberships m
@@ -136,6 +158,7 @@ $$;
 
 CREATE FUNCTION app.current_user_id() RETURNS uuid
     LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
   SELECT nullif(current_setting('app.current_user_id', true), '')::uuid
 $$;
@@ -146,7 +169,7 @@ $$;
 
 CREATE FUNCTION app.enforce_last_owner() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO 'pg_catalog', 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 BEGIN
   IF (TG_OP = 'DELETE' AND OLD.role = 'owner')
@@ -172,6 +195,31 @@ END;
 $$;
 
 --
+-- Name: is_owner(uuid); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.is_owner(p_organization_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+    AS $$
+  SELECT app.member_role(p_organization_id) = 'owner'
+$$;
+
+--
+-- Name: member_role(uuid); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.member_role(p_organization_id uuid) RETURNS public.membership_role
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+    AS $$
+  SELECT m.role
+  FROM public.memberships m
+  WHERE m.organization_id = p_organization_id
+    AND m.user_id = app.current_user_id()
+$$;
+
+--
 -- Name: set_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -191,7 +239,7 @@ $$;
 CREATE TABLE public.activity_log (
     id uuid DEFAULT uuidv7() NOT NULL,
     organization_id uuid NOT NULL,
-    task_id uuid NOT NULL,
+    task_id uuid,
     actor_id uuid,
     action text NOT NULL,
     field text,
@@ -725,7 +773,7 @@ ALTER TABLE ONLY public.activity_log
 --
 
 ALTER TABLE ONLY public.activity_log
-    ADD CONSTRAINT activity_log_organization_id_task_id_fkey FOREIGN KEY (organization_id, task_id) REFERENCES public.tasks(organization_id, id) ON DELETE CASCADE;
+    ADD CONSTRAINT activity_log_organization_id_task_id_fkey FOREIGN KEY (organization_id, task_id) REFERENCES public.tasks(organization_id, id) ON DELETE SET NULL (task_id);
 
 --
 -- Name: comments comments_author_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -850,7 +898,7 @@ ALTER TABLE ONLY public.tasks
 -- Name: activity_log activity_insert; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY activity_insert ON public.activity_log FOR INSERT WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+CREATE POLICY activity_insert ON public.activity_log FOR INSERT WITH CHECK ((app.can_write(organization_id) AND ((actor_id IS NULL) OR (actor_id = app.current_user_id()))));
 
 --
 -- Name: activity_log; Type: ROW SECURITY; Schema: public; Owner: -
@@ -871,10 +919,28 @@ CREATE POLICY activity_select ON public.activity_log FOR SELECT USING ((organiza
 ALTER TABLE public.comments ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: comments comments_tenant; Type: POLICY; Schema: public; Owner: -
+-- Name: comments comments_delete; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY comments_tenant ON public.comments USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+CREATE POLICY comments_delete ON public.comments FOR DELETE USING (((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)) AND ((author_id = app.current_user_id()) OR app.can_admin(organization_id))));
+
+--
+-- Name: comments comments_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY comments_insert ON public.comments FOR INSERT WITH CHECK ((app.can_write(organization_id) AND (author_id = app.current_user_id())));
+
+--
+-- Name: comments comments_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY comments_select ON public.comments FOR SELECT USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: comments comments_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY comments_update ON public.comments FOR UPDATE USING (((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)) AND ((author_id = app.current_user_id()) OR app.can_admin(organization_id)))) WITH CHECK ((app.can_write(organization_id) AND ((author_id = app.current_user_id()) OR app.can_admin(organization_id))));
 
 --
 -- Name: invitations; Type: ROW SECURITY; Schema: public; Owner: -
@@ -883,10 +949,28 @@ CREATE POLICY comments_tenant ON public.comments USING ((organization_id IN ( SE
 ALTER TABLE public.invitations ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: invitations invitations_tenant; Type: POLICY; Schema: public; Owner: -
+-- Name: invitations invitations_delete; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY invitations_tenant ON public.invitations USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+CREATE POLICY invitations_delete ON public.invitations FOR DELETE USING (app.can_admin(organization_id));
+
+--
+-- Name: invitations invitations_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY invitations_insert ON public.invitations FOR INSERT WITH CHECK (app.can_admin(organization_id));
+
+--
+-- Name: invitations invitations_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY invitations_select ON public.invitations FOR SELECT USING (app.can_admin(organization_id));
+
+--
+-- Name: invitations invitations_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY invitations_update ON public.invitations FOR UPDATE USING (app.can_admin(organization_id)) WITH CHECK (app.can_admin(organization_id));
 
 --
 -- Name: labels; Type: ROW SECURITY; Schema: public; Owner: -
@@ -895,10 +979,28 @@ CREATE POLICY invitations_tenant ON public.invitations USING ((organization_id I
 ALTER TABLE public.labels ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: labels labels_tenant; Type: POLICY; Schema: public; Owner: -
+-- Name: labels labels_delete; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY labels_tenant ON public.labels USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+CREATE POLICY labels_delete ON public.labels FOR DELETE USING (app.can_admin(organization_id));
+
+--
+-- Name: labels labels_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY labels_insert ON public.labels FOR INSERT WITH CHECK (app.can_admin(organization_id));
+
+--
+-- Name: labels labels_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY labels_select ON public.labels FOR SELECT USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: labels labels_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY labels_update ON public.labels FOR UPDATE USING (app.can_admin(organization_id)) WITH CHECK (app.can_admin(organization_id));
 
 --
 -- Name: memberships; Type: ROW SECURITY; Schema: public; Owner: -
@@ -907,10 +1009,28 @@ CREATE POLICY labels_tenant ON public.labels USING ((organization_id IN ( SELECT
 ALTER TABLE public.memberships ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: memberships memberships_tenant; Type: POLICY; Schema: public; Owner: -
+-- Name: memberships memberships_delete; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY memberships_tenant ON public.memberships USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+CREATE POLICY memberships_delete ON public.memberships FOR DELETE USING ((app.can_admin(organization_id) AND ((role <> 'owner'::public.membership_role) OR app.is_owner(organization_id))));
+
+--
+-- Name: memberships memberships_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY memberships_insert ON public.memberships FOR INSERT WITH CHECK ((app.can_admin(organization_id) AND ((role <> 'owner'::public.membership_role) OR app.is_owner(organization_id))));
+
+--
+-- Name: memberships memberships_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY memberships_select ON public.memberships FOR SELECT USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: memberships memberships_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY memberships_update ON public.memberships FOR UPDATE USING ((app.can_admin(organization_id) AND ((role <> 'owner'::public.membership_role) OR app.is_owner(organization_id)))) WITH CHECK ((app.can_admin(organization_id) AND ((role <> 'owner'::public.membership_role) OR app.is_owner(organization_id))));
 
 --
 -- Name: organization_settings; Type: ROW SECURITY; Schema: public; Owner: -
@@ -919,22 +1039,22 @@ CREATE POLICY memberships_tenant ON public.memberships USING ((organization_id I
 ALTER TABLE public.organization_settings ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: organization_settings organization_settings_tenant; Type: POLICY; Schema: public; Owner: -
+-- Name: organization_settings organization_settings_select; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY organization_settings_tenant ON public.organization_settings USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+CREATE POLICY organization_settings_select ON public.organization_settings FOR SELECT USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: organization_settings organization_settings_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY organization_settings_update ON public.organization_settings FOR UPDATE USING (app.can_admin(organization_id)) WITH CHECK (app.can_admin(organization_id));
 
 --
 -- Name: organizations; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
 ALTER TABLE public.organizations ENABLE ROW LEVEL SECURITY;
-
---
--- Name: organizations organizations_delete; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY organizations_delete ON public.organizations FOR DELETE USING ((id IN ( SELECT app.current_org_ids() AS current_org_ids)));
 
 --
 -- Name: organizations organizations_select; Type: POLICY; Schema: public; Owner: -
@@ -946,7 +1066,7 @@ CREATE POLICY organizations_select ON public.organizations FOR SELECT USING ((id
 -- Name: organizations organizations_update; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY organizations_update ON public.organizations FOR UPDATE USING ((id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+CREATE POLICY organizations_update ON public.organizations FOR UPDATE USING (app.can_admin(id)) WITH CHECK (app.can_admin(id));
 
 --
 -- Name: project_statuses; Type: ROW SECURITY; Schema: public; Owner: -
@@ -955,10 +1075,28 @@ CREATE POLICY organizations_update ON public.organizations FOR UPDATE USING ((id
 ALTER TABLE public.project_statuses ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: project_statuses project_statuses_tenant; Type: POLICY; Schema: public; Owner: -
+-- Name: project_statuses project_statuses_delete; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY project_statuses_tenant ON public.project_statuses USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+CREATE POLICY project_statuses_delete ON public.project_statuses FOR DELETE USING (app.can_admin(organization_id));
+
+--
+-- Name: project_statuses project_statuses_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY project_statuses_insert ON public.project_statuses FOR INSERT WITH CHECK (app.can_admin(organization_id));
+
+--
+-- Name: project_statuses project_statuses_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY project_statuses_select ON public.project_statuses FOR SELECT USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: project_statuses project_statuses_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY project_statuses_update ON public.project_statuses FOR UPDATE USING (app.can_admin(organization_id)) WITH CHECK (app.can_admin(organization_id));
 
 --
 -- Name: projects; Type: ROW SECURITY; Schema: public; Owner: -
@@ -967,10 +1105,28 @@ CREATE POLICY project_statuses_tenant ON public.project_statuses USING ((organiz
 ALTER TABLE public.projects ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: projects projects_tenant; Type: POLICY; Schema: public; Owner: -
+-- Name: projects projects_delete; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY projects_tenant ON public.projects USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+CREATE POLICY projects_delete ON public.projects FOR DELETE USING (app.can_admin(organization_id));
+
+--
+-- Name: projects projects_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY projects_insert ON public.projects FOR INSERT WITH CHECK (app.can_admin(organization_id));
+
+--
+-- Name: projects projects_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY projects_select ON public.projects FOR SELECT USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: projects projects_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY projects_update ON public.projects FOR UPDATE USING (app.can_admin(organization_id)) WITH CHECK (app.can_admin(organization_id));
 
 --
 -- Name: task_labels; Type: ROW SECURITY; Schema: public; Owner: -
@@ -979,10 +1135,22 @@ CREATE POLICY projects_tenant ON public.projects USING ((organization_id IN ( SE
 ALTER TABLE public.task_labels ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: task_labels task_labels_tenant; Type: POLICY; Schema: public; Owner: -
+-- Name: task_labels task_labels_delete; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY task_labels_tenant ON public.task_labels USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+CREATE POLICY task_labels_delete ON public.task_labels FOR DELETE USING (app.can_write(organization_id));
+
+--
+-- Name: task_labels task_labels_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY task_labels_insert ON public.task_labels FOR INSERT WITH CHECK (app.can_write(organization_id));
+
+--
+-- Name: task_labels task_labels_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY task_labels_select ON public.task_labels FOR SELECT USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
 
 --
 -- Name: tasks; Type: ROW SECURITY; Schema: public; Owner: -
@@ -991,10 +1159,28 @@ CREATE POLICY task_labels_tenant ON public.task_labels USING ((organization_id I
 ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: tasks tasks_tenant; Type: POLICY; Schema: public; Owner: -
+-- Name: tasks tasks_delete; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tasks_tenant ON public.tasks USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+CREATE POLICY tasks_delete ON public.tasks FOR DELETE USING (app.can_write(organization_id));
+
+--
+-- Name: tasks tasks_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tasks_insert ON public.tasks FOR INSERT WITH CHECK (app.can_write(organization_id));
+
+--
+-- Name: tasks tasks_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tasks_select ON public.tasks FOR SELECT USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: tasks tasks_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tasks_update ON public.tasks FOR UPDATE USING (app.can_write(organization_id)) WITH CHECK (app.can_write(organization_id));
 
 --
 -- Name: users; Type: ROW SECURITY; Schema: public; Owner: -
@@ -1029,6 +1215,20 @@ GRANT USAGE ON SCHEMA app TO pm_app;
 GRANT USAGE ON SCHEMA public TO pm_app;
 
 --
+-- Name: FUNCTION can_admin(p_organization_id uuid); Type: ACL; Schema: app; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app.can_admin(p_organization_id uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION app.can_admin(p_organization_id uuid) TO pm_app;
+
+--
+-- Name: FUNCTION can_write(p_organization_id uuid); Type: ACL; Schema: app; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app.can_write(p_organization_id uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION app.can_write(p_organization_id uuid) TO pm_app;
+
+--
 -- Name: FUNCTION create_organization(p_name text, p_slug text); Type: ACL; Schema: app; Owner: -
 --
 
@@ -1048,6 +1248,20 @@ GRANT ALL ON FUNCTION app.current_org_ids() TO pm_app;
 
 REVOKE ALL ON FUNCTION app.current_user_id() FROM PUBLIC;
 GRANT ALL ON FUNCTION app.current_user_id() TO pm_app;
+
+--
+-- Name: FUNCTION is_owner(p_organization_id uuid); Type: ACL; Schema: app; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app.is_owner(p_organization_id uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION app.is_owner(p_organization_id uuid) TO pm_app;
+
+--
+-- Name: FUNCTION member_role(p_organization_id uuid); Type: ACL; Schema: app; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app.member_role(p_organization_id uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION app.member_role(p_organization_id uuid) TO pm_app;
 
 --
 -- Name: TABLE activity_log; Type: ACL; Schema: public; Owner: -

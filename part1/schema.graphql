@@ -14,6 +14,11 @@
 # * `totalCount` is nullable and resolved only when selected; it is a separate COUNT query.
 # * Every tenant read is limited to the caller's organizations by RLS. Cross-tenant objects
 #   return NOT_FOUND, never FORBIDDEN, so existence does not leak.
+# * Database write policies enforce the ADR 0008 matrix: viewers are read-only; members write
+#   tasks/comments/activity; admins manage projects, statuses, labels, settings, memberships and
+#   invitations; only an owner may touch an owner membership. The service layer repeats these
+#   checks so callers get useful errors; the database is the backstop.
+# * `viewerRole` is informational for the UI; server authorization never trusts it.
 #
 # Filter semantics
 # ----------------
@@ -205,7 +210,8 @@ type Comment {
 
 type ActivityEntry {
   id: ID!
-  task: Task!
+  "Null when the task was hard-deleted; the activity row survives as the audit record."
+  task: Task
   actor: User
   "Machine-readable action, e.g. `task.moved` or `task.updated`."
   action: String!
@@ -402,7 +408,11 @@ type Query {
 # ---------------------------------------------------------------------------
 
 type Mutation {
-  "Creates the organization and the caller's owner membership atomically."
+  """
+  Creates the organization and the caller's owner membership atomically. Rate-limited per
+  authenticated user at the service layer (createOrganization is the only tenant-minting path;
+  unlimited calls would let one account create unbounded organizations).
+  """
   createOrganization(name: String!, slug: String!): Organization!
 
   """

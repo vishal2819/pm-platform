@@ -41,6 +41,13 @@ activity_log (
 )
 ```
 
+- `task_id` is **nullable** and its composite FK uses `ON DELETE SET NULL (task_id)`. A hard
+  delete of a task therefore keeps its audit rows, with the tenant still on the row for RLS
+  and access review; the UI renders a null task as "deleted task". The normal API delete is a
+  soft delete, so this is the backstop for direct SQL and GDPR tooling.
+- `actor_id` must be the caller, or NULL for system events, enforced by the INSERT policy.
+  A service bug cannot attribute an edit to a teammate.
+
 - `jsonb` values keep the column type-agnostic while still being queryable (`->>`); a typed
   column per field would mean a schema change per trackable field.
 - A `task.moved` action always writes one row (from status / to status in `old_value`/

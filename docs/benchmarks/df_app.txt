@@ -1,0 +1,21 @@
+                                                                                              List of functions
+ Schema |        Name         | Result data type |   Argument data types    | Type | Volatility | Parallel |  Owner   | Security | Leakproof? |  Access privileges  | Language | Internal name | Description 
+--------+---------------------+------------------+--------------------------+------+------------+----------+----------+----------+------------+---------------------+----------+---------------+-------------
+ app    | bump_version        | trigger          |                          | func | volatile   | unsafe   | pm_owner | invoker  | no         |                     | plpgsql  |               | 
+ app    | can_admin           | boolean          | p_organization_id uuid   | func | stable     | unsafe   | pm_owner | definer  | no         | pm_owner=X/pm_owner+| sql      |               | 
+        |                     |                  |                          |      |            |          |          |          |            | pm_app=X/pm_owner   |          |               | 
+ app    | can_write           | boolean          | p_organization_id uuid   | func | stable     | unsafe   | pm_owner | definer  | no         | pm_owner=X/pm_owner+| sql      |               | 
+        |                     |                  |                          |      |            |          |          |          |            | pm_app=X/pm_owner   |          |               | 
+ app    | create_organization | uuid             | p_name text, p_slug text | func | volatile   | unsafe   | pm_owner | definer  | no         | pm_owner=X/pm_owner+| plpgsql  |               | 
+        |                     |                  |                          |      |            |          |          |          |            | pm_app=X/pm_owner   |          |               | 
+ app    | current_org_ids     | SETOF uuid       |                          | func | stable     | unsafe   | pm_owner | definer  | no         | pm_owner=X/pm_owner+| sql      |               | 
+        |                     |                  |                          |      |            |          |          |          |            | pm_app=X/pm_owner   |          |               | 
+ app    | current_user_id     | uuid             |                          | func | stable     | unsafe   | pm_owner | invoker  | no         | pm_owner=X/pm_owner+| sql      |               | 
+        |                     |                  |                          |      |            |          |          |          |            | pm_app=X/pm_owner   |          |               | 
+ app    | enforce_last_owner  | trigger          |                          | func | volatile   | unsafe   | pm_owner | definer  | no         |                     | plpgsql  |               | 
+ app    | is_owner            | boolean          | p_organization_id uuid   | func | stable     | unsafe   | pm_owner | definer  | no         | pm_owner=X/pm_owner+| sql      |               | 
+        |                     |                  |                          |      |            |          |          |          |            | pm_app=X/pm_owner   |          |               | 
+ app    | member_role         | membership_role  | p_organization_id uuid   | func | stable     | unsafe   | pm_owner | definer  | no         | pm_owner=X/pm_owner+| sql      |               | 
+        |                     |                  |                          |      |            |          |          |          |            | pm_app=X/pm_owner   |          |               | 
+(9 rows)
+

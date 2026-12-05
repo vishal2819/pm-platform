@@ -48,29 +48,40 @@ this caller see", and **every** tenant policy — including `memberships` and `u
 ```sql
 CREATE FUNCTION app.current_org_ids() RETURNS SETOF uuid
 LANGUAGE sql STABLE SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, public, pg_temp   -- pg_temp last: it cannot shadow public
+ROWS 10                                          -- planner hint: a handful of memberships
 AS $$
   SELECT m.organization_id
   FROM public.memberships m
   WHERE m.user_id = app.current_user_id()
 $$;
-
-REVOKE ALL ON FUNCTION app.current_org_ids() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION app.current_org_ids() TO pm_app;
-
-CREATE POLICY memberships_tenant ON memberships FOR ALL
-  USING (organization_id IN (SELECT app.current_org_ids()))
-  WITH CHECK (organization_id IN (SELECT app.current_org_ids()));
-
-CREATE POLICY users_visible ON users FOR SELECT USING (
-  id = app.current_user_id()
-  OR EXISTS (
-    SELECT 1 FROM memberships m
-    WHERE m.user_id = users.id
-      AND m.organization_id IN (SELECT app.current_org_ids())
-  )
-);
 ```
+
+Every `SECURITY DEFINER` helper uses that pg_temp-last `search_path` and is owned by
+`pm_owner`; `docs/benchmarks/rls-evidence.md` prints the ownership, `prosecdef` and
+`proconfig` values. Scalar role helpers use `ROWS 1`.
+
+### Policies are split per command and gated by role
+
+A single `FOR ALL` policy cannot distinguish "a viewer may read" from "a viewer may write".
+Each table therefore has one SELECT policy (membership = any member) and per-command write
+policies that call `app.can_write(org)`, `app.can_admin(org)` or `app.is_owner(org)`:
+
+```sql
+CREATE POLICY memberships_select ON memberships FOR SELECT
+  USING (organization_id IN (SELECT app.current_org_ids()));
+CREATE POLICY memberships_update ON memberships FOR UPDATE
+  USING (app.can_admin(organization_id)
+         AND (role <> 'owner' OR app.is_owner(organization_id)))
+  WITH CHECK (app.can_admin(organization_id)
+         AND (role <> 'owner' OR app.is_owner(organization_id)));
+```
+
+The matrix in ADR 0008 maps directly: viewers only ever match SELECT policies; members may
+write tasks, task labels, comments and activity; admin+ may write projects, statuses, labels,
+settings, memberships and invitations. `organizations` has no DELETE policy for `pm_app` at
+all — tenant deletion is an out-of-band operational action. The last-owner trigger in `0001`
+backstops the owner-row guard for direct SQL updates and deletes.
 
 Why this is safe and why it does not recurse:
 

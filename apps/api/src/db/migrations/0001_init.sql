@@ -250,7 +250,9 @@ CREATE INDEX comments_task_idx ON comments (organization_id, task_id, created_at
 CREATE TABLE activity_log (
   id uuid PRIMARY KEY DEFAULT uuidv7(),
   organization_id uuid NOT NULL,
-  task_id uuid NOT NULL,
+  -- Nullable on purpose: deleting a task must not erase its audit trail. The composite FK
+  -- sets only task_id to NULL (Postgres column-list form), keeping the tenant on the row.
+  task_id uuid,
   actor_id uuid REFERENCES users (id) ON DELETE SET NULL,
   action text NOT NULL CHECK (action ~ '^[a-z]+(\.[a-z_]+)+$'),
   field text CHECK (field IS NULL OR field ~ '^[a-z][a-z0-9_]*$'),
@@ -258,7 +260,7 @@ CREATE TABLE activity_log (
   new_value jsonb,
   created_at timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY (organization_id, task_id) REFERENCES tasks (organization_id, id)
-    ON DELETE CASCADE
+    ON DELETE SET NULL (task_id)
 );
 
 -- Task activity feed, newest first, keyset on (created_at, id).
@@ -303,7 +305,7 @@ CREATE TRIGGER invitations_set_updated_at BEFORE UPDATE ON invitations
 -- `version` in its WHERE clause, so a stale write affects zero rows and surfaces as CONFLICT.
 CREATE FUNCTION app.bump_version() RETURNS trigger
 LANGUAGE plpgsql
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
   NEW.version = OLD.version + 1;
@@ -319,7 +321,7 @@ CREATE TRIGGER tasks_bump_version BEFORE UPDATE ON tasks
 -- leave zero owners. SECURITY DEFINER keeps the count independent of the caller's RLS view.
 CREATE FUNCTION app.enforce_last_owner() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
   IF (TG_OP = 'DELETE' AND OLD.role = 'owner')

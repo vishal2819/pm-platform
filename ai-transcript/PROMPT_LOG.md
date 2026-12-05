@@ -93,3 +93,45 @@ migration, because Phase 1 has not shipped and the schema is still the design. R
 - SDL header now states date-bound, null/empty-filter, overdue and error-code contracts.
 - Reset `docker compose down -v`, re-migrated, re-seeded 2,400 tasks, re-exported the
   1,144-line `part1/schema.sql`; 21 API tests and 1 web test pass.
+
+## Phase 1 RLS review — second amendment round
+
+**[Me]** The RLS amendments were not reported in the last summary; do them now, then start
+Phase 2. Requirements: split policies per command (SELECT = any member; writes gated by
+role helpers, consistent with ADR 0008); no DELETE on organizations for the app role; a
+constraint trigger keeping at least one owner (covering direct SQL role updates);
+`activity_log` INSERT requires the caller as actor (NULL for system events); comments
+author/author-or-admin; invitations admin+ only; audit rows must survive task deletion
+(record the decision in an ADR); `ROWS 10` + pg_temp-last `search_path` on the SECURITY
+DEFINER helpers, verify owner; add GUC-impersonation to the residual risks in SECURITY.md;
+CHECK constraints on organization slug/name plus a noted service-level rate limit for
+createOrganization; new tests for viewer write denial, spoofed actor, and audit survival;
+and PROOF, not claims — print the `pg_policies` rows, `\df+ app.*` and the test results
+into `docs/benchmarks/rls-evidence.md`.
+
+**[Agent]** Implemented all of it in `0001`/`0002` (still the Phase 1 migration set, nothing
+shipped):
+
+- 39 per-command policies, no `FOR ALL` left. Reads = any member via
+  `app.current_org_ids()`; writes via `app.can_write` / `app.can_admin` / `app.is_owner`
+  mirrors of the ADR 0008 matrix. `organizations` has no DELETE policy for anyone; `users`
+  has no INSERT/DELETE.
+- `activity_log.task_id` now `ON DELETE SET NULL` (composite column-list form keeps the
+  tenant on the row); `actor_id` must be the caller or NULL, enforced by the INSERT
+  policy. Decision recorded in ADR 0014; SDL `ActivityEntry.task` is nullable.
+- All `app` functions pin `search_path = pg_catalog, public, pg_temp`;
+  `current_org_ids()` carries `ROWS 10` (scalar helpers cannot take `ROWS` — Postgres
+  rejects it, error 22023, verified while migrating).
+- `SECURITY.md`: GUC impersonation via SQL injection is now an explicit residual risk
+  (parameterized-only SQL, `eslint-plugin-security`, spoofed-`actor_id` test);
+  `createOrganization` is the only tenant-minting path, service-level rate limit noted.
+- `organizations` slug/name CHECK constraints were already in `0001`; verified, not added.
+- `apps/api/tests/rls-rbac.test.ts`: viewer denied membership/settings/org writes and
+  invitation reads and comment writes; member can write tasks but not projects or roles;
+  admin cannot touch the owner row; spoofed `actor_id` rejected; NULL actor allowed; task
+  delete keeps activity rows. Updated the invitation-visibility test (now admin+ only).
+- **Proof** in `docs/benchmarks/rls-evidence.md` (raw outputs alongside):
+  `pg_policies` lists all 39 policies with their `cmd`; `\df+ app.*` shows owner
+  `pm_owner`, definer flags and `search_path`/`ROWS` settings; `npm test` = 32 API +
+  1 web passed on a reset-and-re-migrated database. `part1/schema.sql` re-exported;
+  `schema:check` matches.

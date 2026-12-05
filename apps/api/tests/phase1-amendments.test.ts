@@ -238,7 +238,7 @@ describe('last-owner invariant', () => {
 });
 
 describe('invitation visibility', () => {
-  it('shows invitations only inside their organization', async () => {
+  it('is admin+ only: members cannot read invitations, admins of the org can', async () => {
     const [ownerA, memberA, ownerB, memberB] = users as [string, string, string, string];
     const { orgIds } = await createFixture(
       ownerUrl,
@@ -261,16 +261,22 @@ describe('invitation visibility', () => {
       [orgIds[0], ownerA],
     );
 
-    const visible = await asUser(app, memberA, async (client) => {
+    // Owner sees it (owner is admin+); a plain member does not; a foreign org's member does not.
+    const visibleToOwner = await asUser(app, ownerA, async (client) => {
       const result = await client.query<{ email: string }>('SELECT email FROM invitations');
       return result.rows.map((row) => row.email);
+    });
+    const member = await asUser(app, memberA, async (client) => {
+      const result = await client.query('SELECT email FROM invitations');
+      return result.rowCount;
     });
     const hidden = await asUser(app, memberB, async (client) => {
       const result = await client.query('SELECT email FROM invitations');
       return result.rowCount;
     });
 
-    expect(visible).toEqual(['new@a.test']);
+    expect(visibleToOwner).toEqual(['new@a.test']);
+    expect(member).toBe(0);
     expect(hidden).toBe(0);
   });
 });
