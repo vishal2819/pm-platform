@@ -3,11 +3,41 @@
 # This is the contract the API implements in Phase 4. It is schema-first: the SDL is the
 # source of truth, resolvers are thin, and every mutation authorizes server-side.
 #
-# Conventions:
-#   * IDs are opaque UUIDv7 strings.
-#   * Cursors are opaque, versioned and HMAC-signed; `first` is capped at 100.
-#   * Dates are calendar dates (`YYYY-MM-DD`); timestamps are ISO-8601 instants in UTC.
-#   * Every list of tenant data is scoped to the caller's organization memberships by RLS.
+# Conventions
+# -----------
+# * IDs are opaque UUIDv7 strings. Dates are calendar dates (`YYYY-MM-DD`); timestamps are
+#   ISO-8601 instants in UTC.
+# * Pagination is keyset. Cursors are opaque, versioned and HMAC-signed. `first` is capped at
+#   100; all nested connections are capped too, and their costs multiply: members(first: 100)
+#   × projects(first: 100) × tasks(first: 100) is 1,000,000 rows, so the API rejects requests
+#   whose combined nested `first` budget exceeds its limit instead of silently doing that work.
+# * `totalCount` is nullable and resolved only when selected; it is a separate COUNT query.
+# * Every tenant read is limited to the caller's organizations by RLS. Cross-tenant objects
+#   return NOT_FOUND, never FORBIDDEN, so existence does not leak.
+#
+# Filter semantics
+# ----------------
+# * Omitted list (`statusIds`, `assigneeIds`, `priorities`, `labelIds`) or an empty list means
+#   "no constraint". A null scalar means "no constraint"; `unassignedOnly: true` adds
+#   `assignee IS NULL` and combining it with non-empty `assigneeIds` is INVALID_INPUT.
+# * `dueBefore` / `dueAfter` are inclusive calendar-date bounds. When either is present,
+#   tasks with a null due date are excluded; without date bounds they are included.
+# * `overdue` means `due_date < today` in the organization timezone, and implies a non-null
+#   due date. `search` is trimmed, case-insensitive, 2–100 characters; `%`, `_` and `\` are
+#   escaped. A shorter or longer term is INVALID_INPUT.
+#
+# Error contract
+# --------------
+# Errors use GraphQL `extensions.code`:
+#   UNAUTHENTICATED  no/invalid token
+#   FORBIDDEN        the caller may read the resource but not perform the action
+#   NOT_FOUND        missing resource, or one in another organization
+#   INVALID_INPUT    failed validation (including filter combinations above)
+#   CONFLICT         optimistic-concurrency mismatch, last-owner violation, duplicate rank,
+#                    or deleting a status/label that still owns rows
+#   RATE_LIMITED     request budget exhausted
+#   INTERNAL         unexpected failure; details are logged, never returned
+# GraphQL `errors[].message` is safe to show to users; database errors are never passed through.
 
 scalar DateTime
 scalar Date
@@ -41,6 +71,19 @@ enum Priority {
   URGENT
 }
 
+enum InvitationState {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+"Where a moved task lands relative to a sibling in the destination column."
+enum TaskPlacement {
+  BEFORE
+  AFTER
+}
+
 # ---------------------------------------------------------------------------
 # Identity and tenancy
 # ---------------------------------------------------------------------------
@@ -57,9 +100,15 @@ type Organization {
   id: ID!
   name: String!
   slug: String!
+  "The caller's role in this organization; convenience for UI gating, never trusted by the API."
+  viewerRole: Role!
   settings: OrganizationSettings!
-  members: [Membership!]!
-  projects: [Project!]!
+  "Bounded connection: use `first`; a viewer may see every teammate, so this is not a list."
+  members(first: Int = 50, after: String): MembershipConnection!
+  "Bounded connection: an organization can have many projects."
+  projects(first: Int = 50, after: String): ProjectConnection!
+  "Organization-wide labels are few and bounded by the label CRUD limits."
+  labels: [Label!]!
   createdAt: DateTime!
   updatedAt: DateTime!
 }
@@ -77,6 +126,18 @@ type Membership {
   organization: Organization!
   user: User!
   role: Role!
+  createdAt: DateTime!
+}
+
+"An invitation is keyed by email, so inviting never reveals whether an account exists."
+type Invitation {
+  id: ID!
+  email: String!
+  role: Role!
+  state: InvitationState!
+  expiresAt: DateTime!
+  acceptedAt: DateTime
+  invitedBy: User
   createdAt: DateTime!
 }
 
@@ -124,6 +185,8 @@ type Task {
   dueDate: Date
   "Opaque fractional rank; clients treat it as a sort key, not a number."
   position: String!
+  "Optimistic-concurrency token. Pass it back on move/update to avoid overwriting someone."
+  version: Int!
   labels: [Label!]!
   comments(first: Int = 50, after: String): CommentConnection!
   activity(first: Int = 50, after: String): ActivityConnection!
@@ -197,8 +260,8 @@ type TaskConnection {
   edges: [TaskEdge!]!
   nodes: [Task!]!
   pageInfo: PageInfo!
-  "Total matching rows, independent of the page size."
-  totalCount: Int!
+  "Resolved only when selected; one COUNT query."
+  totalCount: Int
 }
 
 type CommentEdge {
@@ -210,6 +273,7 @@ type CommentConnection {
   edges: [CommentEdge!]!
   nodes: [Comment!]!
   pageInfo: PageInfo!
+  totalCount: Int
 }
 
 type ActivityEdge {
@@ -221,6 +285,31 @@ type ActivityConnection {
   edges: [ActivityEdge!]!
   nodes: [ActivityEntry!]!
   pageInfo: PageInfo!
+  totalCount: Int
+}
+
+type MembershipEdge {
+  cursor: String!
+  node: Membership!
+}
+
+type MembershipConnection {
+  edges: [MembershipEdge!]!
+  nodes: [Membership!]!
+  pageInfo: PageInfo!
+  totalCount: Int
+}
+
+type ProjectEdge {
+  cursor: String!
+  node: Project!
+}
+
+type ProjectConnection {
+  edges: [ProjectEdge!]!
+  nodes: [Project!]!
+  pageInfo: PageInfo!
+  totalCount: Int
 }
 
 # ---------------------------------------------------------------------------
@@ -230,15 +319,18 @@ type ActivityConnection {
 input TaskFilter {
   statusIds: [ID!]
   assigneeIds: [ID!]
-  "True selects unassigned tasks; combine with assigneeIds only deliberately."
+  "True selects unassigned tasks; combining it with non-empty assigneeIds is INVALID_INPUT."
   unassignedOnly: Boolean
   priorities: [Priority!]
+  "Inclusive lower/upper calendar dates. Present bounds exclude tasks with no due date."
   dueBefore: Date
   dueAfter: Date
-  "Evaluated in the organization timezone."
+  "Evaluated in the organization timezone; implies a non-null due date."
   overdue: Boolean
-  "Case-insensitive title search."
+  "Case-insensitive title search, 2–100 chars; %/_/\\ escaped. See the file header."
   search: String
+  "Tasks carrying any of these organization labels. Empty means no constraint."
+  labelIds: [ID!]
 }
 
 input CreateTaskInput {
@@ -259,6 +351,17 @@ input UpdateTaskInput {
   priority: Priority
   assigneeId: ID
   dueDate: Date
+  "Required for optimistic concurrency; mismatch is CONFLICT."
+  expectedVersion: Int!
+}
+
+input MoveTaskInput {
+  statusId: ID!
+  "BEFORE/AFTER requires siblingTaskId; omit both to append to the destination column."
+  placement: TaskPlacement
+  siblingTaskId: ID
+  "Required for optimistic concurrency; mismatch is CONFLICT."
+  expectedVersion: Int!
 }
 
 input CreateCommentInput {
@@ -283,9 +386,15 @@ type Query {
   project(id: ID!): Project
   task(id: ID!): Task
 
-  tasks(projectId: ID!, filter: TaskFilter, first: Int = 50, after: String): TaskConnection!
+  """
+  Keyset-paginated tasks. Omit `projectId` for a cross-project view (for example
+  `filter: { overdue: true }` across every organization the caller belongs to). RLS still
+  applies, so the result can never include an organization the caller is not in.
+  """
+  tasks(projectId: ID, filter: TaskFilter, first: Int = 50, after: String): TaskConnection!
 
-  taskSummary(projectId: ID!, filter: TaskFilter): TaskSummary!
+  "Summary for one project, or across the caller's projects when projectId is omitted."
+  taskSummary(projectId: ID, filter: TaskFilter): TaskSummary!
 }
 
 # ---------------------------------------------------------------------------
@@ -296,8 +405,17 @@ type Mutation {
   "Creates the organization and the caller's owner membership atomically."
   createOrganization(name: String!, slug: String!): Organization!
 
-  inviteMember(organizationId: ID!, email: String!, role: Role!): Membership!
+  """
+  Uniform response whether or not an account exists: it returns the invitation row. It never
+  looks up users, so it cannot be used to enumerate them. Re-inviting rotates the token.
+  """
+  inviteMember(organizationId: ID!, email: String!, role: Role!): Invitation!
+  revokeInvitation(invitationId: ID!): Invitation!
+  "Accepts a live invitation using the raw token from the email; returns the new membership."
+  acceptInvitation(token: String!): Membership!
+
   updateMemberRole(organizationId: ID!, userId: ID!, role: Role!): Membership!
+  "Removing the last owner is CONFLICT; ownership must be transferred first."
   removeMember(organizationId: ID!, userId: ID!): Boolean!
 
   updateOrganizationSettings(
@@ -312,15 +430,33 @@ type Mutation {
   archiveProject(projectId: ID!, archived: Boolean! = true): Project!
 
   createStatus(projectId: ID!, name: String!, category: StatusCategory!): ProjectStatus!
+  updateStatus(statusId: ID!, name: String, category: StatusCategory): ProjectStatus!
+  "Swaps/defer-shifts sort_order so the status lands after the given sibling; one transaction."
+  reorderStatus(statusId: ID!, afterStatusId: ID): ProjectStatus!
+  """
+  Deletes a status. Tasks must be reassigned first: `reassignToStatusId` moves them in the
+  same transaction (completed_at is kept consistent with the destination category). If the
+  status has tasks and no destination is given, CONFLICT; deleting the project's last status
+  is CONFLICT.
+  """
+  deleteStatus(statusId: ID!, reassignToStatusId: ID): Boolean!
+
+  createLabel(organizationId: ID!, name: String!, color: String!): Label!
+  updateLabel(labelId: ID!, name: String, color: String): Label!
+  "Labels are organization-wide; deletion detaches them from tasks, it does not delete tasks."
+  deleteLabel(labelId: ID!): Boolean!
+  setTaskLabels(taskId: ID!, labelIds: [ID!]!): Task!
 
   createTask(input: CreateTaskInput!): Task!
   updateTask(taskId: ID!, input: UpdateTaskInput!): Task!
-  "Moves a task to a status and/or rank in one row write; writes one activity row."
-  moveTask(taskId: ID!, statusId: ID!, afterTaskId: ID): Task!
+  """
+  Moves a task to a status and explicit rank. The task row (including version) and one
+  activity row are written in one transaction; a rank that cannot be represented between the
+  neighbours triggers a column rebalance, so this is not literally a one-row write.
+  """
+  moveTask(taskId: ID!, input: MoveTaskInput!): Task!
   deleteTask(taskId: ID!): Boolean!
 
   addComment(input: CreateCommentInput!): Comment!
   deleteComment(commentId: ID!): Boolean!
-
-  setTaskLabels(taskId: ID!, labelIds: [ID!]!): Task!
 }

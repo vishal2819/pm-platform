@@ -8,9 +8,17 @@
 --   * partial indexes exclude soft-deleted rows, so tombstones cost nothing to skip.
 
 CREATE EXTENSION IF NOT EXISTS citext;
+-- Trigram index for case-insensitive title search. The API escapes `%` and `_` and caps
+-- the term at 100 characters; the index keeps a 2+ character prefix from scanning the table.
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 CREATE TYPE membership_role AS ENUM ('owner', 'admin', 'member', 'viewer');
 CREATE TYPE status_category AS ENUM ('backlog', 'unstarted', 'started', 'completed', 'canceled');
+CREATE TYPE invitation_state AS ENUM ('pending', 'accepted', 'revoked', 'expired');
+
+-- Application-owned functions (identity helpers, invariants). The schema is created here
+-- because triggers in this file use it; policies are added in 0002.
+CREATE SCHEMA app;
 
 -- ---------------------------------------------------------------------------
 -- Organizations, users, memberships
@@ -53,6 +61,31 @@ CREATE TABLE memberships (
 
 -- Supports app.current_org_ids() as an index-only scan on every policy evaluation.
 CREATE INDEX memberships_user_org_idx ON memberships (user_id, organization_id);
+
+-- Invitations are the only way a new person joins an organization. Keeping the email here
+-- instead of looking it up in users means inviteMember returns the same shape whether or not
+-- an account exists, so the mutation cannot be used to enumerate users.
+CREATE TABLE invitations (
+  id uuid PRIMARY KEY DEFAULT uuidv7(),
+  organization_id uuid NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+  email citext NOT NULL CHECK (
+    email::text ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'
+  ),
+  role membership_role NOT NULL CHECK (role <> 'owner'),
+  invited_by uuid REFERENCES users (id) ON DELETE SET NULL,
+  -- SHA-256 of a random token; the raw token is only ever sent to the invitee.
+  token_hash text NOT NULL UNIQUE,
+  state invitation_state NOT NULL DEFAULT 'pending',
+  expires_at timestamptz NOT NULL DEFAULT now() + interval '7 days',
+  accepted_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- One live invitation per email per organization; re-inviting rotates the token instead.
+CREATE UNIQUE INDEX invitations_pending_uq ON invitations (organization_id, email)
+  WHERE state = 'pending';
+CREATE INDEX invitations_email_idx ON invitations (email);
 
 CREATE TABLE organization_settings (
   organization_id uuid PRIMARY KEY REFERENCES organizations (id) ON DELETE CASCADE,
@@ -119,6 +152,9 @@ CREATE TABLE tasks (
   due_date date,
   -- Base62 fractional index. COLLATE "C" makes ordering byte-wise and locale-independent.
   position text COLLATE "C" NOT NULL CHECK (position ~ '^[0-9A-Za-z]{1,64}$'),
+  -- Optimistic concurrency token for moveTask/updateTask: the service writes
+  -- `WHERE id = $1 AND version = $expected`; zero rows means CONFLICT, not a silent overwrite.
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
   created_by uuid REFERENCES users (id) ON DELETE SET NULL,
   completed_at timestamptz,
   deleted_at timestamptz,
@@ -153,6 +189,11 @@ CREATE INDEX tasks_assignee_due_idx ON tasks (organization_id, assignee_id, due_
 -- taskSummary: one covering scan per project instead of four passes.
 CREATE INDEX tasks_summary_idx ON tasks (organization_id, project_id)
   INCLUDE (status_id, priority, assignee_id, due_date)
+  WHERE deleted_at IS NULL;
+
+-- Case-insensitive title search (`title ILIKE '%term%'`) without a full scan. Trigram works
+-- for infix matches; the API escapes %/_ and caps the term so the pattern stays selective.
+CREATE INDEX tasks_title_trgm_idx ON tasks USING gin (title gin_trgm_ops)
   WHERE deleted_at IS NULL;
 
 -- ---------------------------------------------------------------------------
@@ -251,3 +292,57 @@ CREATE TRIGGER tasks_set_updated_at BEFORE UPDATE ON tasks
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 CREATE TRIGGER comments_set_updated_at BEFORE UPDATE ON comments
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER invitations_set_updated_at BEFORE UPDATE ON invitations
+  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- ---------------------------------------------------------------------------
+-- Invariants the service layer must never be able to bypass
+-- ---------------------------------------------------------------------------
+
+-- Bumps the optimistic-concurrency token on every task update. The service still compares
+-- `version` in its WHERE clause, so a stale write affects zero rows and surfaces as CONFLICT.
+CREATE FUNCTION app.bump_version() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+  NEW.version = OLD.version + 1;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER tasks_bump_version BEFORE UPDATE ON tasks
+  FOR EACH ROW EXECUTE FUNCTION app.bump_version();
+
+-- An organization must always keep at least one owner. `FOR UPDATE` on the organization row
+-- serialises concurrent demotions/removals, so two admins cannot each remove "the other" and
+-- leave zero owners. SECURITY DEFINER keeps the count independent of the caller's RLS view.
+CREATE FUNCTION app.enforce_last_owner() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+  IF (TG_OP = 'DELETE' AND OLD.role = 'owner')
+     OR (TG_OP = 'UPDATE' AND OLD.role = 'owner' AND NEW.role <> 'owner') THEN
+    PERFORM 1 FROM public.organizations WHERE id = OLD.organization_id FOR UPDATE;
+
+    IF NOT EXISTS (
+      SELECT 1 FROM public.memberships
+      WHERE organization_id = OLD.organization_id
+        AND role = 'owner'
+        AND user_id <> OLD.user_id
+    ) THEN
+      RAISE EXCEPTION 'organization % must keep at least one owner', OLD.organization_id
+        USING ERRCODE = '23514';
+    END IF;
+  END IF;
+
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER memberships_last_owner BEFORE UPDATE OR DELETE ON memberships
+  FOR EACH ROW EXECUTE FUNCTION app.enforce_last_owner();

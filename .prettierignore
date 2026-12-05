@@ -5,6 +5,8 @@ package-lock.json
 
 # Provided by the assessment; not ours to reformat.
 docs/ASSIGNMENT.md
+# Human-supplied transcript exports are never edited or reformatted.
+ai-transcript/raw/
 
 # Generated from migrations by `npm run schema:export`.
 part1/schema.sql

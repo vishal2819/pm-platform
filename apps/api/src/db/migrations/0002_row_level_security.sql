@@ -13,7 +13,7 @@
 -- schema owner, and it would otherwise be subject to its own policy (recursion). The real
 -- boundary is the role split — pm_app owns nothing and has NOBYPASSRLS.
 
-CREATE SCHEMA app;
+CREATE SCHEMA IF NOT EXISTS app;
 
 REVOKE ALL ON SCHEMA app FROM PUBLIC;
 GRANT USAGE ON SCHEMA app TO pm_app;
@@ -85,6 +85,7 @@ ALTER TABLE labels ENABLE ROW LEVEL SECURITY;
 ALTER TABLE task_labels ENABLE ROW LEVEL SECURITY;
 ALTER TABLE comments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE activity_log ENABLE ROW LEVEL SECURITY;
+ALTER TABLE invitations ENABLE ROW LEVEL SECURITY;
 
 -- Read/update/delete only: no INSERT policy, so only app.create_organization() can create a
 -- tenant (and it always creates the owner membership in the same transaction).
@@ -141,6 +142,10 @@ CREATE POLICY task_labels_tenant ON task_labels FOR ALL
   WITH CHECK (organization_id IN (SELECT app.current_org_ids()));
 
 CREATE POLICY comments_tenant ON comments FOR ALL
+  USING (organization_id IN (SELECT app.current_org_ids()))
+  WITH CHECK (organization_id IN (SELECT app.current_org_ids()));
+
+CREATE POLICY invitations_tenant ON invitations FOR ALL
   USING (organization_id IN (SELECT app.current_org_ids()))
   WITH CHECK (organization_id IN (SELECT app.current_org_ids()));
 

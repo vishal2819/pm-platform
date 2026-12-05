@@ -41,8 +41,9 @@ composite FK from tasks that pins the status to the task's project and organizat
   user-facing `name` is free text.
 - `sort_order` is an integer, unique per project and `DEFERRABLE` so a reorder can swap values
   inside one transaction without a temporary violation.
-- Deleting a status is `ON DELETE RESTRICT` from tasks: statuses are archived by renaming and
-  moving tasks first, never silently orphaned.
+- Deleting a status is `ON DELETE RESTRICT` from tasks: `deleteStatus` must reassign every task
+  to a destination status in the same transaction (or return `CONFLICT` when none is given).
+  Statuses are never silently orphaned, and the project's last status cannot be deleted.
 
 ## Consequences
 

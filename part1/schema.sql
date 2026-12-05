@@ -33,6 +33,29 @@ CREATE EXTENSION IF NOT EXISTS citext WITH SCHEMA public;
 COMMENT ON EXTENSION citext IS 'data type for case-insensitive character strings';
 
 --
+-- Name: pg_trgm; Type: EXTENSION; Schema: -; Owner: -
+--
+
+CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
+
+--
+-- Name: EXTENSION pg_trgm; Type: COMMENT; Schema: -; Owner: -
+--
+
+COMMENT ON EXTENSION pg_trgm IS 'text similarity measurement and index searching based on trigrams';
+
+--
+-- Name: invitation_state; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public.invitation_state AS ENUM (
+    'pending',
+    'accepted',
+    'revoked',
+    'expired'
+);
+
+--
 -- Name: membership_role; Type: TYPE; Schema: public; Owner: -
 --
 
@@ -54,6 +77,20 @@ CREATE TYPE public.status_category AS ENUM (
     'completed',
     'canceled'
 );
+
+--
+-- Name: bump_version(); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.bump_version() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+BEGIN
+  NEW.version = OLD.version + 1;
+  RETURN NEW;
+END;
+$$;
 
 --
 -- Name: create_organization(text, text); Type: FUNCTION; Schema: app; Owner: -
@@ -104,6 +141,37 @@ CREATE FUNCTION app.current_user_id() RETURNS uuid
 $$;
 
 --
+-- Name: enforce_last_owner(); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.enforce_last_owner() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+BEGIN
+  IF (TG_OP = 'DELETE' AND OLD.role = 'owner')
+     OR (TG_OP = 'UPDATE' AND OLD.role = 'owner' AND NEW.role <> 'owner') THEN
+    PERFORM 1 FROM public.organizations WHERE id = OLD.organization_id FOR UPDATE;
+
+    IF NOT EXISTS (
+      SELECT 1 FROM public.memberships
+      WHERE organization_id = OLD.organization_id
+        AND role = 'owner'
+        AND user_id <> OLD.user_id
+    ) THEN
+      RAISE EXCEPTION 'organization % must keep at least one owner', OLD.organization_id
+        USING ERRCODE = '23514';
+    END IF;
+  END IF;
+
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+--
 -- Name: set_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -148,6 +216,26 @@ CREATE TABLE public.comments (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT comments_body_check CHECK (((char_length(btrim(body)) >= 1) AND (char_length(btrim(body)) <= 10000)))
+);
+
+--
+-- Name: invitations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.invitations (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    organization_id uuid NOT NULL,
+    email public.citext NOT NULL,
+    role public.membership_role NOT NULL,
+    invited_by uuid,
+    token_hash text NOT NULL,
+    state public.invitation_state DEFAULT 'pending'::public.invitation_state NOT NULL,
+    expires_at timestamp with time zone DEFAULT (now() + '7 days'::interval) NOT NULL,
+    accepted_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT invitations_email_check CHECK (((email)::text ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'::text)),
+    CONSTRAINT invitations_role_check CHECK ((role <> 'owner'::public.membership_role))
 );
 
 --
@@ -285,6 +373,7 @@ CREATE TABLE public.tasks (
     assignee_id uuid,
     due_date date,
     "position" text NOT NULL COLLATE pg_catalog."C",
+    version integer DEFAULT 1 NOT NULL,
     created_by uuid,
     completed_at timestamp with time zone,
     deleted_at timestamp with time zone,
@@ -293,7 +382,8 @@ CREATE TABLE public.tasks (
     CONSTRAINT tasks_description_check CHECK ((char_length(description) <= 20000)),
     CONSTRAINT tasks_position_check CHECK (("position" ~ '^[0-9A-Za-z]{1,64}$'::text)),
     CONSTRAINT tasks_priority_check CHECK (((priority >= 0) AND (priority <= 4))),
-    CONSTRAINT tasks_title_check CHECK (((char_length(btrim(title)) >= 1) AND (char_length(btrim(title)) <= 500)))
+    CONSTRAINT tasks_title_check CHECK (((char_length(btrim(title)) >= 1) AND (char_length(btrim(title)) <= 500))),
+    CONSTRAINT tasks_version_check CHECK ((version >= 1))
 );
 
 --
@@ -343,6 +433,20 @@ ALTER TABLE ONLY public.activity_log
 
 ALTER TABLE ONLY public.comments
     ADD CONSTRAINT comments_pkey PRIMARY KEY (id);
+
+--
+-- Name: invitations invitations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.invitations
+    ADD CONSTRAINT invitations_pkey PRIMARY KEY (id);
+
+--
+-- Name: invitations invitations_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.invitations
+    ADD CONSTRAINT invitations_token_hash_key UNIQUE (token_hash);
 
 --
 -- Name: labels labels_organization_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
@@ -490,6 +594,18 @@ CREATE INDEX activity_task_idx ON public.activity_log USING btree (organization_
 CREATE INDEX comments_task_idx ON public.comments USING btree (organization_id, task_id, created_at, id) WHERE (deleted_at IS NULL);
 
 --
+-- Name: invitations_email_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX invitations_email_idx ON public.invitations USING btree (email);
+
+--
+-- Name: invitations_pending_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX invitations_pending_uq ON public.invitations USING btree (organization_id, email) WHERE (state = 'pending'::public.invitation_state);
+
+--
 -- Name: memberships_user_org_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -526,10 +642,28 @@ CREATE UNIQUE INDEX tasks_column_position_uq ON public.tasks USING btree (projec
 CREATE INDEX tasks_summary_idx ON public.tasks USING btree (organization_id, project_id) INCLUDE (status_id, priority, assignee_id, due_date) WHERE (deleted_at IS NULL);
 
 --
+-- Name: tasks_title_trgm_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tasks_title_trgm_idx ON public.tasks USING gin (title public.gin_trgm_ops) WHERE (deleted_at IS NULL);
+
+--
 -- Name: comments comments_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER comments_set_updated_at BEFORE UPDATE ON public.comments FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+--
+-- Name: invitations invitations_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER invitations_set_updated_at BEFORE UPDATE ON public.invitations FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+--
+-- Name: memberships memberships_last_owner; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER memberships_last_owner BEFORE DELETE OR UPDATE ON public.memberships FOR EACH ROW EXECUTE FUNCTION app.enforce_last_owner();
 
 --
 -- Name: memberships memberships_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
@@ -560,6 +694,12 @@ CREATE TRIGGER project_statuses_set_updated_at BEFORE UPDATE ON public.project_s
 --
 
 CREATE TRIGGER projects_set_updated_at BEFORE UPDATE ON public.projects FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+--
+-- Name: tasks tasks_bump_version; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tasks_bump_version BEFORE UPDATE ON public.tasks FOR EACH ROW EXECUTE FUNCTION app.bump_version();
 
 --
 -- Name: tasks tasks_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
@@ -600,6 +740,20 @@ ALTER TABLE ONLY public.comments
 
 ALTER TABLE ONLY public.comments
     ADD CONSTRAINT comments_organization_id_task_id_fkey FOREIGN KEY (organization_id, task_id) REFERENCES public.tasks(organization_id, id) ON DELETE CASCADE;
+
+--
+-- Name: invitations invitations_invited_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.invitations
+    ADD CONSTRAINT invitations_invited_by_fkey FOREIGN KEY (invited_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: invitations invitations_organization_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.invitations
+    ADD CONSTRAINT invitations_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES public.organizations(id) ON DELETE CASCADE;
 
 --
 -- Name: labels labels_organization_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -721,6 +875,18 @@ ALTER TABLE public.comments ENABLE ROW LEVEL SECURITY;
 --
 
 CREATE POLICY comments_tenant ON public.comments USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: invitations; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.invitations ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: invitations invitations_tenant; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY invitations_tenant ON public.invitations USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
 
 --
 -- Name: labels; Type: ROW SECURITY; Schema: public; Owner: -
@@ -894,6 +1060,12 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.activity_log TO pm_app;
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.comments TO pm_app;
+
+--
+-- Name: TABLE invitations; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.invitations TO pm_app;
 
 --
 -- Name: TABLE labels; Type: ACL; Schema: public; Owner: -

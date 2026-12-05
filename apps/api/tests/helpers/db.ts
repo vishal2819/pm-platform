@@ -28,6 +28,7 @@ const TENANT_TABLES = [
   'projects',
   'organization_settings',
   'memberships',
+  'invitations',
   'users',
   'organizations',
 ];

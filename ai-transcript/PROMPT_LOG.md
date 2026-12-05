@@ -69,3 +69,27 @@ validation rather than accepting the first answer:
 `createYoga` / CORS / introspection options, Vite's `server.proxy` and React 19 `createRoot`
 usage, Vitest 5 `defineConfig` / `environment` / `setupFiles`, plus registry versions and peer
 ranges for every pinned dependency. Results are in `docs/PROGRESS.md` under "verified".
+
+## Phase 1 review — amendment round
+
+**[Me]** Sent nine amendments before Phase 2: cross-project task query; complete status
+management; label CRUD and filtering; `viewerRole`; explicit move placement plus optimistic
+concurrency; the inviteMember enumeration hole; unbounded member/project lists and lazy
+`totalCount`; the last-owner invariant and bounded search; and documented filter/error
+semantics. The instruction was to edit the migration and SDL together, reset the local
+database, re-export `schema.sql`, adjust tests and record this log.
+
+**[Agent]** Applied all nine in the Phase 1 migration rather than layering a follow-up
+migration, because Phase 1 has not shipped and the schema is still the design. Receipts:
+
+- `tasks(projectId: ID, ...)`; overdue test spans two organizations via RLS.
+- `updateStatus` / `reorderStatus` / `deleteStatus` with reassignment and last-status rules.
+- Label CRUD; `Organization.labels`; `TaskFilter.labelIds`. `viewerRole` on Organization.
+- `tasks.version` trigger + `MoveTaskInput.expectedVersion`; a stale update returns 0 rows.
+- `invitations` table/type keyed by email; the invite path never reads `users`. ADR 0008 updated.
+- Organization members/projects are connections; `totalCount` nullable and lazy; the header
+  documents multiplying nested `first` budgets.
+- Last-owner trigger with a test; `pg_trgm` index; search 2–100 chars with escaping.
+- SDL header now states date-bound, null/empty-filter, overdue and error-code contracts.
+- Reset `docker compose down -v`, re-migrated, re-seeded 2,400 tasks, re-exported the
+  1,144-line `part1/schema.sql`; 21 API tests and 1 web test pass.

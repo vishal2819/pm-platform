@@ -36,17 +36,23 @@ collapse after repeated midpoints. A linked list makes "the first N in order" an
 **`tasks.position text COLLATE "C"` holding a base62 fractional index.**
 
 - New task at the end: `append(lastPosition)`; between `A` and `B`: `midpoint(A, B)`.
-- Moving one task writes **one row** and one activity row.
+- Moving one task writes its task row (position, status and `version`) plus one activity row in
+  one transaction. That is constant work in the number of siblings. If the rank space between
+  the chosen neighbours is exhausted, a column rebalance updates that column's rows, which is
+  the documented exception to "constant rows", not the normal path.
 - Uniqueness is enforced per `(project_id, status_id, position)` among non-deleted tasks, so a
   duplicate rank is a bug rather than a silent tie.
 - Keyset pagination orders by `position` (C collation) and carries `id` as a tiebreak in the
   cursor, even though positions are unique in practice.
+- `tasks.version` is bumped by a trigger on every update. `moveTask`/`updateTask` require the
+  caller's `expectedVersion` in the WHERE clause; zero rows means `CONFLICT`, so a stale board
+  drag cannot silently overwrite a newer edit.
 - The database validates the alphabet (`^[0-9A-Za-z]{1,64}$`) but does not generate the rank;
   the algorithm lives in `apps/api/src/lib/fractional-index.ts` with unit tests.
 
 ## Consequences
 
-- **Good:** drag-and-drop cost is O(1) rows, independent of column size — the pivot for Part 3.
+- **Good:** drag-and-drop cost is constant in the number of siblings — the pivot for Part 3.
 - **Good:** a text rank is stable under concurrent moves; two clients inserting at the same
   midpoint collide on the unique index and one retries with a fresh read.
 - **Cost:** rank strings can grow on repeated midpoint inserts. Bounded by 64 chars; a
