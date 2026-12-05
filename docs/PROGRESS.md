@@ -13,7 +13,7 @@
 | 5     | Part 2.2 Web board               | **Done** (code + docs) |
 | 6     | Benchmarks                       | **Done**               |
 | 7     | Part 3 RFC                       | **Done**               |
-| 8     | Packaging + audit                | Not started            |
+| 8     | Packaging + audit                | **Done**               |
 
 ---
 
@@ -867,3 +867,139 @@ until concurrent editing, not payload, is the dominant complaint. B scores 4.25 
 - The two indexes the RFC names (`(project_id, created_at, id)` and `(project_id, due_date, id)`)
   are not created; only `position` is index-backed today.
 - Phase 8 must re-check the RFC's links and word count after any packaging edits.
+
+---
+
+## Phase 8 — packaging and audit
+
+### Status
+
+**Done.** A clean clone of `84ad360` installed, migrated, seeded and passed every gate and a quick
+benchmark. The audit re-checked the assignment traceability table, measured every documented
+length, resolved every relative link, and closed the stale status/doc claims. Two content gaps
+remain and are recorded as submission blockers below, not as completed work.
+
+### Clean-clone verification (REPORTED — Task 1 session, 2026-12-06)
+
+All of the following were run in a throwaway clone
+(`C:\Users\Visha\AppData\Local\Temp\opencode\pm-clean-20261206-001632`); the clone was removed
+afterwards and the host databases were not touched.
+
+- `git clone --no-hardlinks . <temp>`; `git rev-parse HEAD` = `84ad360ff2882c3eed242ba2bb61aaad10d7beae`
+  (Phase 7 commit), clone worktree clean at start.
+- Toolchain inside the clone: Node v24.13.0, npm 11.6.2 — inside `engines >=22.15.0 <25`.
+- `npm ci` exit 0: `added 367 packages, and audited 370 packages in 16s`, `found 0 vulnerabilities`;
+  `package-lock.json` byte-identical afterwards.
+- `.env` copied from `.env.example`; only the four DB URLs redirected to fresh `pm_clean` /
+  `pm_clean_test` databases. `npm run db:migrate` applied `0001_init.sql` … `0008_grant_pm_app_on_tables.sql`.
+- `npm run db:seed` exit 0:
+
+  ```text
+  Seed complete: 3 organizations, 13 users, 3 projects, 2400 tasks.
+  ```
+
+  Read back from `pm_clean` as `orgs=3 users=13 projects=3 tasks=2400 acme_tasks=2100`.
+
+- Gate lines observed in the clone (all exit 0): `All matched files use Prettier code style!`;
+  API `Test Files 22 passed (22) / Tests 228 passed (228)`; web `Test Files 5 passed (5) / Tests 17 passed (17)`;
+  `✓ built in 450ms`; `part1/schema.sql matches the migrations.`; `found 0 vulnerabilities`;
+  `docker compose config --quiet` silent.
+- `npm run bench -- --quick` exit 0 against `pm_clean`. Proof-of-path only: the clone's numbers are
+  not publication data and were not added to `docs/benchmarks/`.
+
+### Packaging defect found and fixed
+
+`README.md` ran `docker compose up -d` and then `npm run db:migrate`. On a fresh volume the init
+script that creates `pm` / `pm_owner` / `pm_app` runs after `up -d` returns, so the immediate migrate
+failed with `Error: Connection terminated unexpectedly`. Measured in a throwaway
+`postgres:18.7-alpine` container: `pm` absent at t=0.5 s, present at t=1.7 s, healthcheck healthy at
+t=5.4 s. The documented first-run path now uses `docker compose up -d --wait` (`README.md:27`).
+
+### Audit — traceability
+
+All 24 rows of `docs/PLAN.md` were checked against the tree. Four row paths were genuinely wrong
+and are corrected in place; no requirement changed.
+
+| Row | Claim         | Before                                                 | After                                               |
+| --: | ------------- | ------------------------------------------------------ | --------------------------------------------------- |
+|  14 | filtering     | `apps/api/src/graphql/schema.graphql` (does not exist) | `part1/schema.graphql` (loaded by `schema.ts`)      |
+|  16 | summary query | `task-repository.ts` (no such file)                    | `apps/api/src/repositories/tasks.ts` (`getSummary`) |
+|  17 | auth context  | `apps/api/src/auth/context.ts` (no such dir)           | `apps/api/src/lib/context.ts` + `lib/auth.ts`       |
+|  18 | resolvers     | `apps/api/src/graphql/resolvers/` (no such dir)        | `apps/api/src/graphql/schema.ts`, 949 lines         |
+
+Shorthand paths in rows 15, 17, 20 and 23 were expanded to repo-root paths. Rows 1–12, 14–22 and 24
+now resolve; row 23 resolves the docs but its `raw/` dependency is incomplete (below). Row 13
+resolves to a file but its content is a scaffold (below). `apps/api/src/graphql/schema.ts` is 949
+lines with the resolver map from line 113 — well past the "≥80 lines meaningful logic" floor.
+
+### Audit — measured lengths
+
+`node scripts/wordcount.mjs <file>` (prose only: no headings, tables or fenced code), run
+2026-12-06 on this tree.
+
+| Deliverable                                   | Requirement                            |                         Actual | Result       |
+| --------------------------------------------- | -------------------------------------- | -----------------------------: | ------------ |
+| `part1/TECHNICAL_DOCUMENTATION.md` (Part 1.2) | 2–3 pages; PLAN gate 1,000–1,500 words |         1,293 prose, 188 lines | PASS         |
+| `part3/RFC-task-board-performance.md`         | 2–3 pages                              |       1,574 prose, 2,049 total | PASS         |
+| `apps/api/DESIGN_DECISIONS.md`                | 200–300 words                          |                            280 | PASS         |
+| `apps/web/DESIGN_DECISIONS.md`                | 200–300 words                          | 310 before, **298** after trim | PASS (fixed) |
+| `part1/MY_ANALYSIS.md`                        | 500–750 words (human analysis)         |              0 — scaffold only | **BLOCKER**  |
+| `part1/AI_CRITIQUE.md`                        | no length stated; unmodified AI output |                    3,886 prose | PASS         |
+
+`docs/TECHNICAL_DESIGN.md` and `docs/CRITIQUE.md` do not exist; the assignment's Part 1.2 and 1.3
+deliverables live in `part1/` and are measured there. `part1/MY_ANALYSIS.md` contains 1,021 words of
+guiding questions and candidate-gap notes, which is not the requested analysis.
+
+### Audit — links and consistency
+
+- Every relative markdown link outside generated artifacts, `.superpowers/` and `ai-transcript/raw/`
+  was resolved with a script: 18 links, 0 missing (README, PROGRESS, RFC and the new prompting
+  strategy doc).
+- Status tables agree: PROGRESS row 8 flipped from "Not started" to **Done**; README status is
+  "Phases 0–8 done". No forward-looking "next phase" claim remains outside the historical phase
+  logs, which are left as written.
+- Stale comment removed from `.env.example` ("once Phase 4 lands" → pointer to the ADR).
+- README repo map: all 11 listed paths exist; the tree has no mapped path missing.
+- README test comment no longer carries the historical "(Phase 4)" tag.
+
+### Transcript commentary
+
+`ai-transcript/PROMPT_LOG.md` now covers Phases 4–8: the API build and its rejected service split,
+the web board decisions, the benchmark harness's two cursor defects, the RFC review findings
+(false index claim, board-level ratio overstatement, contradicted API claim), and this audit.
+`ai-transcript/PROMPTING_STRATEGY.md` was missing although PLAN row 23 lists it; it now records the
+prompting approach.
+
+**Raw transcript gap (submission blocker).** `ai-transcript/raw/` contains only
+`phase-01-build.md`. There are no raw exports for the Phase 1 amendment rounds, Phases 2–7, or
+Phase 8. Those exports are candidate-supplied and must be complete before submission; the summary
+log is not a substitute. No raw file was edited or generated here.
+
+### Open risks
+
+- **Human analysis not written.** `part1/MY_ANALYSIS.md` is a scaffold; the 500–750 word assessment
+  is the candidate's own work and is required by the brief.
+- **Raw transcript incomplete.** Only one session export exists (see above).
+- **Fresh-database grants.** `ALTER DEFAULT PRIVILEGES` is database-scoped, so a database created
+  outside `infra/db/init` needs the grant bootstrap replayed by hand; a fresh volume does it
+  automatically. Documented in the Task 1 report, not fixed.
+- **Single-machine benchmarks.** Phase 6 numbers remain environment-scoped (A9); the RFC's targets
+  are PROPOSED and unvalidated in production.
+- **No browser E2E.** Component tests mock GraphQL in jsdom; the API path is covered by integration
+  tests and the benchmark harness.
+
+### Final gates (working tree, 2026-12-06, this machine)
+
+All commands run from the repo root on the tree this section is committed with, after the final
+documentation edits; `npm test` used the local `pm_test` database in the `pm-postgres` container.
+
+| Gate         | Command                                   | Result (actual final line)                                |
+| ------------ | ----------------------------------------- | --------------------------------------------------------- |
+| Lint         | `npm run lint`                            | exit 0 — `eslint . --max-warnings 0` reported nothing     |
+| Format       | `npm run format:check`                    | exit 0 — `All matched files use Prettier code style!`     |
+| Typecheck    | `npm run typecheck`                       | exit 0 — api + web `tsc --noEmit`, no errors              |
+| Tests        | `npm test`                                | exit 0 — API 22 files / 228 tests; web 5 files / 17 tests |
+| Build        | `npm run build`                           | exit 0 — `✓ built in 445ms` (web 907.94 kB, size warning) |
+| Schema drift | `npm run schema:check`                    | exit 0 — `part1/schema.sql matches the migrations.`       |
+| Prod audit   | `npm audit --omit=dev --audit-level=high` | exit 0 — `found 0 vulnerabilities`                        |
+| Compose      | `docker compose config --quiet`           | exit 0 — no output                                        |

@@ -1,6 +1,6 @@
 # Web board — design decisions
 
-Part 2.2 · ~250 words of prose
+Part 2.2 · 298 prose words (measured)
 
 ---
 
@@ -8,13 +8,12 @@ Part 2.2 · ~250 words of prose
 
 All cross-cutting board state lives in `useTaskBoard`: organization and project selection,
 the shared `BoardFilterState`, mutation error messages, and accessibility announcements.
-Components receive only the slices they need, keeping the dependency graph readable and
-test mocking targeted.
+Components receive only the slices they need, which keeps mocks focused.
 
 Per-column task lists are **not** lifted into the top-level hook. Each `ConnectedBoardColumn`
 issues its own `GET_BOARD_COLUMN_TASKS` query, keyed on `{ projectId, filter, statusId }`.
-Independent column queries mean a single slow column does not block the others from rendering, and the
-`fetchMore` keyset cursor lives exactly where it is used.
+A slow column does not block the others, and the `fetchMore` keyset cursor lives exactly
+where it is used.
 
 ## Cache update strategy
 

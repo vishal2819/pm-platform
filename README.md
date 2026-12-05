@@ -3,8 +3,13 @@
 Multi-tenant project management slice: a GraphQL API and a React task board, with the schema
 design, technical documentation and a performance RFC that explain the decisions behind them.
 
-> **Status: Phases 0–7 done; Phase 8 next.** Schema + RLS, GraphQL API, React board, the
-> benchmark harness and the performance RFC are in place. Final packaging (Phase 8) remains.
+> **Status: Phases 0–8 done.** Schema + RLS, GraphQL API, React board, the benchmark harness,
+> the performance RFC and the packaging audit are in place; the clean-clone quickstart was
+> verified against `84ad360`.
+>
+> **Before submitting:** write the 500–750 word analysis in `part1/MY_ANALYSIS.md` (currently a
+> scaffold) and export the complete raw AI transcript into `ai-transcript/raw/` (only
+> `phase-01-build.md` is present).
 
 ## Stack
 
@@ -19,7 +24,7 @@ design, technical documentation and a performance RFC that explain the decisions
 
 ```bash
 cp .env.example .env
-docker compose up -d
+docker compose up -d --wait   # waits for Postgres; first run creates the roles/databases
 npm install
 npm run db:migrate     # schema + RLS
 npm run db:seed        # 3 orgs, 13 users, 2,400 tasks
@@ -65,7 +70,7 @@ an implementation plan, PROPOSED budgets tied to the Phase 6 MEASURED numbers, r
 
 ```bash
 npm test                 # all workspaces
-npm run test -w @pm/api  # API unit + integration (integration needs Postgres, Phase 4)
+npm run test -w @pm/api  # API unit + integration (integration needs Postgres)
 npm run schema:check     # fails if part1/schema.sql drifted from migrations
 ```
 

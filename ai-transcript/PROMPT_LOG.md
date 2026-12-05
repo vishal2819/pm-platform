@@ -3,6 +3,13 @@
 Running record of prompt intent, what was validated, and what was rejected. Raw session
 exports are supplied by the candidate in `ai-transcript/raw/` and are not edited here.
 
+**Raw transcript status (submission blocker).** `ai-transcript/raw/` currently holds one file,
+`phase-01-build.md`, a single build-session export. There is no raw export covering the Phase 1
+amendment rounds, Phases 2–7, or Phase 8; those sessions live outside this repository and are
+candidate-supplied. They must be exported into `raw/` before submission, because the assignment
+requires the complete, unedited transcript. This log summarises intent and validation; it is not
+a substitute for the exports, and nothing here is reconstructed from memory as if it were one.
+
 ---
 
 ## Phase 0 — foundation and plan
@@ -305,3 +312,135 @@ Probes:
 Verdicts: all seven gaps confirmed (FK landmine, org_today per-row, due_date index range + summary speedup, fractional rank ceiling + concurrency, pool saturation + client serialization, COUNT(*) performance).
 
 **[Me]** Follow-up: (1) Report hygiene in critique-verification.md — exact commands + raw output excerpts per check; role, VACUUM ANALYZE, dataset size; verdicts CONFIRMED/CONFIRMED-LOW-IMPACT/INCONCLUSIVE with justification; fix "C-6/C-1" mislabel; delete "G1/Core Gaps". (2) FK: change tasks FK to `ON DELETE SET NULL (assignee_id)`; removeMember unassigns tasks + writes activity per task; tests for service path and direct-DELETE backstop. (3) Rank: identify key generator; if custom, replace with standard base-62; rerun 80-insert; 23505 → retry once with fresh neighbors then CONFLICT; key length > 32 → rebalance column in one tx (ADR: effect on tasks.version/expectedVersion); tests for concurrent same-gap, overflow rebalance. (4) Pool: real board query (not pg_sleep) at max 10 and 20; sustained req/s + p95; set/document pool max, idle_in_transaction_session_timeout, statement_timeout. (5) totalCount: filtered counts (status+assignee, search) at 250k through RLS with deleted_at IS NULL. (6) Alias amplification: 50 aliased taskSummary fields; report behavior; add operation-cost limit counting expensive fields. (7) Cross-org overdue: per-org-today CTE vs per-row function; tasks_overdue_idx VACUUM state, confirm no duplication of tasks_assignee_due_idx. Run gates, commit, 10-line summary, stop.
+
+## Phase 4 — Part 2.1 API (prompt log)
+
+**[Me]** Build the Part 2.1 API against the frozen SDL: repositories with SQL only, services with
+business logic and authorization, thin resolvers, per-request DataLoaders, hardening (depth/cost
+limits, introspection off in production, masked errors, rate limits, body ceiling, pino), one role
+matrix module, and tests for cross-tenant denial, N+1, cursor tampering, pagination, conflicts and
+filters. The instruction repeated the standing constraints: no SQL or auth logic in resolvers,
+`SET LOCAL`-equivalent identity only inside the request transaction, cross-tenant responses are
+`NOT_FOUND`, page size max 100, activity rows in the same transaction as the change.
+
+**[Me]** Rejected the first service decomposition before implementation. The plan had eleven
+one-concept service files mirroring the brief's bullet list; I asked for cohesive services instead
+(three services plus authorization and loaders). Fewer files to keep in sync, one place for the
+role matrix, no interface with a single implementation.
+
+**[Agent]** Implemented, with these corrections coming out of validation rather than the first
+draft:
+
+- **Real N+1 found by the loader cache test.** The first resolver wiring refetched nested users per
+  task. Added a per-request `WeakMap<YogaContext, RequestLoaders>` so every nested field shares one
+  loader set. The regression test asserts five business statements for 100 tasks (seven with the
+  project filter) and fails if the cache is dropped.
+- **Hardening paid for itself twice.** Under Node 24 the response body was never flushed, and
+  authenticated requests leaked open transactions. Both were fixed in `server.ts`/`db-context.ts`,
+  not worked around in tests.
+- **Introspection:** Yoga's bundled disable rule rejects operations across the two `graphql` realms
+  the app loads, so production introspection is blocked by an AST check in `graphql-security.ts`.
+- **Role matrix:** `services/authorization.ts` is the only role comparison in the service layer;
+  per-command RLS policies remain the database backstop. The last-owner trigger (`23514`) maps to
+  `CONFLICT`.
+- **Test-found SQL bug:** `SELECT app.rank_initial_positions(1)[1]` needed parentheses; creating or
+  moving a task into an empty column surfaced `INTERNAL` before the one-line fix in
+  `repositories/tasks.ts`.
+- **ADR split:** 0018 keyset pagination, 0019 cursor format, 0020 aggregation approach; 0017 is the
+  web ADR. `apps/api/DESIGN_DECISIONS.md` stays inside the 200–300 word allowance.
+
+**Validation.** 212 API tests plus 17 web tests, all gates green on the phase tree; N+1 and
+cross-tenant tests are the ones I re-read rather than trusting the summary.
+
+## Phase 5 — Part 2.2 web board (prompt log)
+
+**[Me]** Build the board only after the API was green: per-column keyset queries, server filters,
+summary KPIs plus one chart, and explicit loading/error/empty states. Drag-and-drop was conditional
+— ship it only if every required state was already passing — and tokens must stay in JS memory
+(never `localStorage`).
+
+**[Agent]** The board landed as specified: one `useTaskBoard` hook owns selection, filter state and
+announcements; each column issues its own query so one slow column cannot block the rest; the
+optimistic `moveTask` update adjusts both affected `byStatus` counters and rolls back on `CONFLICT`;
+17 component tests cover skeletons, 401/403, retry, pagination and optimistic rollback.
+
+**Rejected/corrected.** Lifting all column lists into the hook was rejected (it re-creates the
+fan-out the API was built to avoid). A browser E2E suite was not added: the component tests mock
+GraphQL in jsdom, and I recorded that gap rather than claiming end-to-end coverage. The 908 kB
+bundle warning is a real, deferred cost (`docs/FUTURE_WORK.md`), not an accepted target.
+
+## Phase 6 — benchmarks (prompt log)
+
+**[Me]** Build a repeatable harness that boots the real hardened app, mints a dev token, guards the
+dataset (2,100 tasks in the Acme project), measures p50/p95, payload bytes and SQL statements per
+request, and writes JSON + Markdown. Publish only what the harness produces; no hand-typed numbers.
+`--quick` and `--concurrency` must be real flags.
+
+**[Agent]** Two defects surfaced before publishing and were fixed in production, not papered over:
+
+1. The signed `created_at` cursor and the keyset comparison used different precisions, so
+   microsecond-ordered rows could be skipped or repeated. Fixed in `a49e802`; the harness workaround
+   was removed and the traversal now consumes `endCursor` directly.
+2. `board-page-2` initially needed that workaround, which would have hidden a broken page-2 path; I
+   required the fix first (Task 1b/1c) and only then published numbers.
+
+**Validation.** Full run and a quick repeatability run plus a concurrency sweep at c=1/10/25. The
+sweep showed throughput saturating near 10 concurrent requests (169.49 req/s) while p95 rose to
+188.86 ms at 25 — recorded as a pool/queue observation, not smoothed away. Single-machine scope
+(A9) is stated in every caption. A `pg` deprecation warning on batched `client.query()` is
+documented as pre-existing.
+
+## Phase 7 — Part 3 RFC (prompt log)
+
+**[Me]** Write the RFC from the Phase 6 artifacts only: options with trade-offs, a weighted decision
+matrix, the recommended shape, targets, rollout, risks. REPORTED (brief's 6–8 s), MEASURED (Phase 6
+files) and PROPOSED (budgets) must never blur. The RFC describes how a team adopts the implemented
+shape; it is not a fictional rewrite.
+
+**[Me, review pass]** Sent the draft to an independent review. Findings I accepted and required
+fixed:
+
+- **False index claim.** The draft said an existing index served the project-scoped overdue sort;
+  `tasks_assignee_due_idx` is partial on `assignee_id IS NOT NULL AND completed_at IS NULL` and
+  cannot serve it. The row now says "none usable", with the measured plan and the two indexes a
+  10k-task project needs.
+- **Board-level ratio overstatement.** 19×/42×/21× were one page versus one traversal, not the board
+  first paint. The RFC now separates them and states the five-column paint as ≈139 kB / ≈65
+  statements (≈8× / ≈4×), with the 6×50≈300-row figure labelled ILLUSTRATIVE.
+- **Contradicted API claim.** "No field removed or made stricter" was false: `first` defaults to 50
+  and clamps 1–100, and the paginated shape is the only path in this repo. The rollout now says a
+  migrating team must build the legacy dual path, with a ship order and a 1% deprecation rule.
+- **Rollback threshold and canary order** were guesses; both were tied to the §5 budget and a
+  largest-project cohort before 1% → 10% → 100%.
+
+**Validation.** Scores B 4.25 / C 3.60 / A 2.50; length cut from 2,253 to 2,049 total words to stay
+inside 2–3 rendered pages. Targets remain PROPOSED; DnD and filter-change rows say "not measured".
+
+## Phase 8 — packaging and audit (prompt log)
+
+**[Me]** Close the submission with evidence: clone HEAD into a temp directory, `npm ci`, migrate and
+seed fresh databases, run every gate and a quick benchmark, then re-check traceability, word counts,
+links, phase status and the transcript commentary. Fix only what a fresh clone cannot run.
+
+**[Agent]** The clean clone (`84ad360`) installed 367 packages with `npm ci`, migrated 0001–0008,
+seeded 3 orgs / 13 users / 2,400 tasks and passed every gate and `npm run bench -- --quick`. One real
+packaging defect: `docker compose up -d` returns before the init scripts create the roles, so the
+documented first-run `npm run db:migrate` failed with "Connection terminated unexpectedly". Fixed
+with `docker compose up -d --wait` in the README.
+
+Audit findings and fixes:
+
+- Traceability rows 1–24 re-checked. Four API paths were wrong and are corrected: row 14 named
+  `apps/api/src/graphql/schema.graphql` (the SDL is `part1/schema.graphql`, loaded by
+  `schema.ts`), row 16 named `task-repository.ts` (it is `repositories/tasks.ts`), row 17 named
+  `apps/api/src/auth/context.ts` (it is `lib/context.ts` plus `lib/auth.ts`), and row 18 named a
+  `resolvers/` directory (the resolver map is inline in `schema.ts`, 949 lines). Rows 1–12, 15 and
+  19–22 and 24 pass.
+- `ai-transcript/PROMPTING_STRATEGY.md` was missing although `docs/PLAN.md` row 23 lists it; written
+  from this log and the phase records, without invented prompt text.
+- `apps/web/DESIGN_DECISIONS.md` measured 310 prose words against the 200–300 requirement; trimmed
+  to 298. `part1/TECHNICAL_DOCUMENTATION.md` (1,293) and the RFC (1,574) are inside their ranges.
+- `.env.example` still said "once Phase 4 lands"; corrected.
+- Two content gaps remain and neither can be closed by the model: `part1/MY_ANALYSIS.md` is still a
+  scaffold (the 500–750 word analysis is the candidate's own writing), and `ai-transcript/raw/`
+  holds only `phase-01-build.md`. Both are recorded as submission blockers, not papered over.
