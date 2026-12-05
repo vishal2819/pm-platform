@@ -632,9 +632,10 @@ request via a `WeakMap<YogaContext, RequestLoaders>`.
 
 ### Status
 
-Phase 4 (API resolvers, services, hardening) is **complete** — see the Phase 4 section above.
-Phase 5 web board components are already built and tested. This entry records the Phase 5
-documentation deliverable added in advance.
+Phase 5 is **complete**. The board, filters, summary KPIs/chart and explicit
+loading/error/empty states are implemented under `apps/web/`, with drag-and-drop shipped as
+the stretch item after the required states were green. The board consumes the Phase 4 API;
+the gates below were re-run on the final tree (Phase 6 did not change web code).
 
 ### Done
 
@@ -667,7 +668,7 @@ documentation deliverable added in advance.
   for in-memory Bearer, shared `InMemoryCache` config.
 - `apps/web/src/lib/auth.ts` — seeded personas, `signInWithDevEmail` via `/auth/dev-token`,
   in-memory token store.
-- `apps/web/DESIGN_DECISIONS.md` — 330 prose words across four sections: state architecture,
+- `apps/web/DESIGN_DECISIONS.md` — 298 prose words across four sections: state architecture,
   cache update strategy, drag-and-drop, loading/error/empty states.
 
 **Component tests** (17 passing):
@@ -689,7 +690,7 @@ documentation deliverable added in advance.
 | Lint         | `npm run lint`                            | 0 errors, 0 warnings                    |
 | Format       | `npm run format:check`                    | clean                                   |
 | Typecheck    | `npm run typecheck`                       | clean (api, web)                        |
-| Tests        | `npm test`                                | **84 passed** (API 67 + web 17)         |
+| Tests        | `npm test`                                | **245 passed** (API 228 + web 17)       |
 | Build        | `npm run build`                           | web Vite 907 kB (single bundle warning) |
 | Schema drift | `npm run schema:check`                    | matches migrations                      |
 | Audit        | `npm audit --omit=dev --audit-level=high` | 0 vulnerabilities                       |
@@ -699,15 +700,15 @@ documentation deliverable added in advance.
 - **Bundle size.** The web bundle is 908 kB (268 kB gzip) — Recharts and @dnd-kit account
   for most of the weight. Vite warns but the build succeeds. Code-splitting is in
   `docs/FUTURE_WORK.md`.
-- **Phase 4 not complete.** The web board is wired to call `/graphql`; it will not render
-  real data until Phase 4 resolvers are live. All 17 web tests use mocks and pass now.
+- **No browser E2E suite.** Component tests run in jsdom against mocked GraphQL responses.
+  The API path itself is covered by the Phase 4 integration tests and the Phase 6 harness;
+  a Playwright pass is Phase 8 packaging work at most.
 - **DnD delivered.** `@dnd-kit/core` is wired (PointerSensor + KeyboardSensor). A7 noted
   DnD as a stretch item; it is included because all required items were green first.
 
-### Next phase (4 → then 6)
+### Next phase
 
-Phase 4 (API resolvers, auth endpoint, DESIGN_DECISIONS.md) is being completed by the
-parallel agent. Once Phase 4 gates pass, Phase 6 (benchmarks) follows.
+Phase 6 (benchmarks) is **done** — its MEASURED numbers feed the Phase 7 RFC.
 
 ---
 
