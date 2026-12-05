@@ -164,3 +164,30 @@ RLS applies `app.current_org_ids()` as a hashed SubPlan with `loops=1`; the expl
 in the query is belt-and-suspenders for index pushdown on the `tasks_summary_idx` leading
 key `(organization_id, project_id)`. Without it, the planner can't narrow the index scan to
 this org's rows early. With it, the summary scans remain index-only.
+
+---
+
+## Search contract — ILIKE with trigram index
+
+The `search` filter (title case-insensitive search) is implemented as:
+
+```sql
+WHERE t.title ILIKE :pattern   -- :pattern = '%' || :term || '%', term is 2–100 chars, % _ \ escaped
+```
+
+Index used: `tasks_title_trgm_idx` (GIN with `pg_trgm`).
+
+- The term is trimmed, 2–100 chars. `%`, `_`, `\` are escaped before building the pattern.
+- Planner uses the GIN index with `SET enable_seqscan = off` (test in `phase3-amendments.test.ts`).
+- `ILIKE` is the contract; `lower(title) LIKE ...` is not used (avoids function call on indexed column).
+
+---
+
+## `org_today` — invoker rights (SEC-2 fix)
+
+`app.org_today(p_organization_id uuid)` is now an **invoker-rights** function (`LANGUAGE sql STABLE`, no `SECURITY DEFINER`).
+
+- It reads `organization_settings` under RLS (SELECT policy = any member).
+- A cross-tenant call by a non-member → RLS returns 0 rows → `COALESCE(..., 'UTC')` falls back to UTC.
+- This prevents timezone leakage: a user in Org A cannot query Org B's timezone via `org_today(OrgB)`.
+- Test: `tests/phase3-amendments.test.ts` → `org_today invoker rights`.

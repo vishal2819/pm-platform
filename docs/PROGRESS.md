@@ -8,7 +8,8 @@
 | 1     | Part 1.1 schema                  | **Done**    |
 | 2     | Part 1.2 technical documentation | **Done**    |
 | 2.A   | Phase 2 amendments (pre-Phase 3) | **Done**    |
-| 3–8   | See `docs/PLAN.md`               | Not started |
+| 3     | Part 1.3 critique + amendments   | **Done**    |
+| 4–8   | See `docs/PLAN.md`               | Not started |
 
 ---
 
@@ -428,3 +429,60 @@ what the schema would have to support for the Part 3 performance targets.
 
 Task 3: Critique fixes — apply the remaining schema/RLS/index fixes from the architecture
 critique, add tests, update docs.
+
+---
+
+## Phase 3 amendments — Task 3: Critique fixes (C-2, C-1, SEC-1, SEC-2, SEC-3, I-5, ADR 0016)
+
+### Done
+
+All critique fixes from Part 1.3 (findings C-2, C-1, SEC-1, SEC-2, SEC-3, I-5, S-2, N-4) applied in migrations 0006, 0007, 0008:
+
+1. **C-2: tasks DELETE policy → can_admin** — Changed `tasks_delete` policy from `can_write` to `can_admin` (migration 0006). Plain members cannot hard-delete; they soft-delete via `UPDATE deleted_at`. Test: plain member DELETE returns 0 rows, admin DELETE works.
+
+2. **C-1: activity_log org FK ON DELETE CASCADE** — Added FK from `activity_log.organization_id` to `organizations(id) ON DELETE CASCADE` (migration 0006). Test: deleting an organization cascades to activity_log.
+
+3. **SEC-1: app.accept_invitation SECURITY DEFINER function** — Created `app.accept_invitation(token_hash text)` returning membership identifier (uuid). Owned by `pm_owner`, `SECURITY DEFINER`, `search_path = pg_catalog, public, pg_temp`. Transaction: find pending/unexpired invitation → resolve user by email → upsert membership → mark invitation accepted → write `activity_log` with action `invitation.accepted` (task_id NULL, invitation_id in metadata). Tests: valid token succeeds, expired rejected, already-accepted rejected.
+
+4. **SEC-2: org_today — invoker rights** — Recreated `app.org_today(uuid)` as `LANGUAGE sql STABLE` invoker-rights (no `SECURITY DEFINER`). Reads `organization_settings` under RLS; non-member cross-tenant call returns 0 rows → `COALESCE` falls back to UTC. Migration 0006. Tests: non-member calling `org_today(orgB)` gets UTC fallback; member calling `org_today(own_org)` gets correct timezone.
+
+5. **SEC-3: Revoke DML on schema_migrations from pm_app** — `REVOKE INSERT, UPDATE, DELETE ON schema_migrations FROM pm_app` (migration 0006 + 0008). pm_app retains SELECT; migration runner uses pm_owner. Tests: pm_app cannot INSERT/UPDATE/DELETE, can still SELECT.
+
+6. **I-5: Search contract = ILIKE** — Documented in `docs/QUERY_PATTERNS.md` and SDL header. Added plan test with `SET enable_seqscan = off` confirming GIN `tasks_title_trgm_idx` is used, no Seq Scan. Test in `phase3-amendments.test.ts`.
+
+7. **ADR 0016: Bounded queries** — New ADR recording three product caps (service-layer, not DB constraints):
+   - `taskSummary(projectId: ID!)` — `projectId` now required (non-nullable). Cross-project aggregation deferred to Part 3 materialized counter.
+   - `organizations` — capped at 10 per user (enforced in `createOrganization`/`inviteMember` service layer).
+   - `labels` — capped at 100 per organization (enforced in `createLabel` service layer).
+   - Updated `part1/schema.graphql` (taskSummary required, header caps documented) and `docs/QUERY_PATTERNS.md` (search = ILIKE, org_today invoker note).
+
+### Gates (run 2026-12-05, this machine)
+
+| Gate         | Command                                   | Result                         |
+| ------------ | ----------------------------------------- | ------------------------------ |
+| Lint         | `npm run lint`                            | 0 errors, 0 warnings           |
+| Format       | `npm run format:check`                    | clean                          |
+| Typecheck    | `npm run typecheck`                       | clean (api, web)               |
+| Tests        | `npm test`                                | **50 passed (API 49 + web 1)** |
+| Build        | `npm run build`                           | api tsc + web Vite pass        |
+| Schema drift | `npm run schema:check`                    | matches migrations             |
+| Audit        | `npm audit --omit=dev --audit-level=high` | 0 vulnerabilities              |
+| Compose      | `docker compose config`                   | valid                          |
+
+### Fresh-clone verification
+
+Reset `pm_test` database, re-ran all 8 migrations (0001–0008), all 50 tests pass on clean schema.
+
+---
+
+## Phase 3 amendments — Summary (all tasks complete)
+
+| Task | Scope                                                              | State    |
+| ---- | ------------------------------------------------------------------ | -------- |
+| 1    | Benchmark measurements (per-aggregate, overdue index before/after) | **Done** |
+| 2    | Cross-org overdue CTE fix + boundary test                          | **Done** |
+| 3    | Critique fixes (C-2, C-1, SEC-1, SEC-2, SEC-3, I-5, ADR 0016)      | **Done** |
+| 4    | Doc update (TECHNICAL_DOCUMENTATION.md §3, QUERY_PATTERNS.md)      | **Done** |
+| 5    | Fresh-clone verification                                           | **Done** |
+
+All Phase 3 amendment gates pass. Ready for Phase 4.

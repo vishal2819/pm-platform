@@ -12,6 +12,10 @@
 #   × projects(first: 100) × tasks(first: 100) is 1,000,000 rows, so the API rejects requests
 #   whose combined nested `first` budget exceeds its limit instead of silently doing that work.
 # * `totalCount` is nullable and resolved only when selected; it is a separate COUNT query.
+# * `organizations` returns at most 10 organizations per user (service-layer cap).
+# * `labels` returns at most 100 labels per organization (service-layer cap).
+# * `taskSummary` requires `projectId`; cross-project aggregation is served by a future
+#   materialized counter or a capped endpoint (see ADR 0016).
 # * Every tenant read is limited to the caller's organizations by RLS. Cross-tenant objects
 #   return NOT_FOUND, never FORBIDDEN, so existence does not leak.
 # * Database write policies enforce the ADR 0008 matrix: viewers are read-only; members write
@@ -112,7 +116,7 @@ type Organization {
   members(first: Int = 50, after: String): MembershipConnection!
   "Bounded connection: an organization can have many projects."
   projects(first: Int = 50, after: String): ProjectConnection!
-  "Organization-wide labels are few and bounded by the label CRUD limits."
+  "Organization-wide labels (capped at 100 per organization, service-layer limit)."
   labels: [Label!]!
   createdAt: DateTime!
   updatedAt: DateTime!
@@ -383,7 +387,7 @@ type Query {
   "The authenticated user."
   me: User!
 
-  "Every organization the caller belongs to."
+  "Every organization the caller belongs to (capped at 10 per user, service-layer limit)."
   organizations: [Organization!]!
 
   "Null when the caller is not a member (never FORBIDDEN — see ADR 0004)."
@@ -399,8 +403,8 @@ type Query {
   """
   tasks(projectId: ID, filter: TaskFilter, first: Int = 50, after: String): TaskConnection!
 
-  "Summary for one project, or across the caller's projects when projectId is omitted."
-  taskSummary(projectId: ID, filter: TaskFilter): TaskSummary!
+  "Summary for one project (projectId is required). Cross-project aggregation is not supported."
+  taskSummary(projectId: ID!, filter: TaskFilter): TaskSummary!
 }
 
 # ---------------------------------------------------------------------------
