@@ -30,8 +30,20 @@ export const invalidInput = (message: string): GraphQLError => appError('INVALID
 
 export const conflict = (message: string): GraphQLError => appError('CONFLICT', message);
 
-export const rateLimited = (message = 'Too many requests; please retry shortly'): GraphQLError =>
-  appError('RATE_LIMITED', message);
+/**
+ * Rate-limit rejection. `retryAfterMs` lets clients back off precisely instead of guessing,
+ * so it is part of the response contract rather than an internal detail.
+ */
+export const rateLimited = (
+  message = 'Too many requests; please retry shortly',
+  retryAfterMs?: number,
+): GraphQLError =>
+  new GraphQLError(message, {
+    extensions:
+      retryAfterMs === undefined
+        ? { code: 'RATE_LIMITED' }
+        : { code: 'RATE_LIMITED', retryAfterMs },
+  });
 
 export const internalError = (message = 'Internal server error'): GraphQLError =>
   appError('INTERNAL', message);

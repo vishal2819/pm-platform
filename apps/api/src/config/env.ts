@@ -15,6 +15,12 @@ const envSchema = z.object({
   JWT_AUDIENCE: z.string().min(1),
 
   WEB_ORIGIN: z.url(),
+
+  // Hardening budgets. Defaults mirror the security brief; override for tuning or tests.
+  GRAPHQL_COST_LIMIT: z.coerce.number().int().min(1).default(500),
+  RATE_LIMIT_IP_POINTS: z.coerce.number().int().min(1).default(100),
+  RATE_LIMIT_USER_POINTS: z.coerce.number().int().min(1).default(500),
+  RATE_LIMIT_ORG_CREATE_POINTS: z.coerce.number().int().min(1).default(5),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

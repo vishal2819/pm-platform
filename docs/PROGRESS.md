@@ -2,14 +2,16 @@
 
 ## Status
 
-| Phase | Scope                            | State       |
-| ----- | -------------------------------- | ----------- |
-| 0     | Foundation, tooling, ADRs 1–6    | **Done**    |
-| 1     | Part 1.1 schema                  | **Done**    |
-| 2     | Part 1.2 technical documentation | **Done**    |
-| 2.A   | Phase 2 amendments (pre-Phase 3) | **Done**    |
-| 3     | Part 1.3 critique + amendments   | **Done**    |
-| 4–8   | See `docs/PLAN.md`               | Not started |
+| Phase | Scope                            | State                                                      |
+| ----- | -------------------------------- | ---------------------------------------------------------- |
+| 0     | Foundation, tooling, ADRs 1–6    | **Done**                                                   |
+| 1     | Part 1.1 schema                  | **Done**                                                   |
+| 2     | Part 1.2 technical documentation | **Done**                                                   |
+| 2.A   | Phase 2 amendments (pre-Phase 3) | **Done**                                                   |
+| 3     | Part 1.3 critique + amendments   | **Done**                                                   |
+| 4     | Part 2.1 API resolvers           | **In progress** (Tasks 1–3 done, Task 4 done, Task 5 next) |
+| 5     | Part 2.2 Web board               | **Done** (code + docs)                                     |
+| 6–8   | See `docs/PLAN.md`               | Not started                                                |
 
 ---
 
@@ -486,3 +488,181 @@ Reset `pm_test` database, re-ran all 8 migrations (0001–0008), all 50 tests pa
 | 5    | Fresh-clone verification                                           | **Done** |
 
 All Phase 3 amendment gates pass. Ready for Phase 4.
+
+---
+
+## Phase 4 — Part 2.1 Backend (API resolvers, services, DataLoaders, hardening)
+
+### Completed so far (Tasks 1–2 of 9)
+
+**Task 1: Auth context & JWT verification** (commit d164bdf)
+
+- jose-based HS256 JWT verification in `lib/auth.ts`
+- Dev token script for local testing (`scripts/dev-token.ts`)
+- pg.Pool with timeouts in `lib/pool.ts`
+- Per-request transaction + GUC `app.current_user_id` in `lib/db-context.ts`
+- Yoga context factory with auth in `lib/context.ts`
+- HMAC-signed opaque cursor codec in `lib/cursor.ts`
+- Integration tests for auth context
+
+**Task 2: Repositories (SQL-only layer)** (commit 8bc4ac7)
+
+- BaseRepository with keyset pagination, HMAC cursors (max 100)
+- 11 entity repositories: tasks, projects, orgs, memberships, labels, comments, activity, invitations, statuses, users
+- Parameterized SQL matching QUERY_PATTERNS.md
+- RLS + belt-and-suspenders org_id filters
+- Cross-tenant returns NOT_FOUND, never FORBIDDEN
+- Activity rows written in same transaction as change
+
+### Gates (run 2026-12-05, this machine)
+
+| Gate         | Command                                   | Result                          |
+| ------------ | ----------------------------------------- | ------------------------------- |
+| Lint         | `npm run lint`                            | 0 errors, 0 warnings            |
+| Format       | `npm run format:check`                    | clean                           |
+| Typecheck    | `npm run typecheck`                       | clean (api, web)                |
+| Tests        | `npm test`                                | **84 passed** (API 67 + web 17) |
+| Build        | `npm run build`                           | api tsc + web Vite pass         |
+| Schema drift | `npm run schema:check`                    | matches migrations              |
+| Prod audit   | `npm audit --omit=dev --audit-level=high` | 0 vulnerabilities               |
+| Compose      | `docker compose config`                   | valid                           |
+
+### Task 3: Services (Business Logic Layer) — **Done** (commit 7e15a6e)
+
+All service layer deliverables implemented in `apps/api/src/services/`:
+
+- `authorization.ts` — ADR 0008 role matrix (`canPerform`), `requireOrgMembership`, `authorizeOrgAction`
+- `task-service.ts` — Task CRUD, `getTaskSummary`, `moveTask` (expectedVersion + rank retry/rebalance), `setTaskLabels`, comments, activity
+- `project-service.ts` — Project CRUD, archive, status CRUD + reorder + delete with reassignment
+- `org-service.ts` — Org CRUD, settings, `createOrganization` (rate limit 10/user), `inviteMember`, memberships (list, updateRole, removeMember with unassign + activity), labels (CRUD, cap 100/org, `setTaskLabels`)
+- `loaders.ts` — Per-request DataLoaders (Task 4) for N+1 prevention
+
+Consolidated from brief's 11 prescribed files into 3 cohesive services + authorization + loaders (reduces boilerplate, keeps related logic together). All gates pass.
+
+### Gates (run 2026-12-05, this machine)
+
+| Gate         | Command                                   | Result                          |
+| ------------ | ----------------------------------------- | ------------------------------- |
+| Lint         | `npm run lint`                            | 0 errors, 0 warnings            |
+| Format       | `npm run format:check`                    | clean                           |
+| Typecheck    | `npm run typecheck`                       | clean (api, web)                |
+| Tests        | `npm run test`                            | **84 passed** (API 67 + web 17) |
+| Build        | `npm run build`                           | api tsc + web Vite pass         |
+| Schema drift | `npm run schema:check`                    | matches migrations              |
+| Prod audit   | `npm audit --omit=dev --audit-level=high` | 0 vulnerabilities               |
+
+### Task 4: DataLoaders — **Done** (in commit 7e15a6e)
+
+Per-request microtask batch loaders in `services/loaders.ts`; Task 5 binds one loader set per
+request via a `WeakMap<YogaContext, RequestLoaders>`.
+
+### Task 5: Resolvers (Thin GraphQL Layer) — **Done** (commit c4ad4f6)
+
+- All 7 Query + 23 Mutation fields wired to the frozen SDL (`part1/schema.graphql`)
+- Per-request loader cache fixes a real N+1 bug left by the first attempt
+- Nested resolvers for Task, Project, Organization, Membership, Comment, ActivityEntry, Invitation, TaskSummary
+- Connections use lazy `totalCount`; HMAC cursors passed through; page size clamped 1–100
+- `validateQueryLimits` (depth + cost) invoked in `server.ts` before auth/DB work
+- `Organization.labels` capped at 100 at read time
+- `schema.test.ts` rewritten: introspection surface, resolver→service→repo path, error-code mapping, depth/alias rejection
+- Gates: lint, format, typecheck, 72 API + 17 web tests, build, schema:check, audit
+
+### Task 6: Hardening — **Done**
+
+- Introspection rejected in production (AST check; Yoga's bundled rule breaks across dual
+  `graphql` realms)
+- `lib/mask-error.ts`: typed codes preserved, unknown errors logged + masked to `INTERNAL`
+- Rate limits env-configurable: IP 100/min, user 500/min, `createOrganization` 5/hour
+- 100kb request body ceiling (streaming), security headers, per-request CORS allowlist
+- pino redaction expanded; request log includes duration
+- Pool timeouts moved to startup `options` (`statement_timeout=5s`, `idle_in_transaction_session_timeout=10s`)
+- Fixed: response body never flushed under Node 24; authenticated requests leaked open transactions
+- New `tests/hardening.test.ts` (13 tests) over the real HTTP pipeline
+
+### Next task
+
+Task 7: Role matrix — extend the existing `services/authorization.ts` (no duplicate `policy.ts`)
+and add the 4×18 role×action test matrix.
+
+---
+
+## Phase 5 — Part 2.2 Web board
+
+### Status
+
+Phase 4 (API resolvers) is in progress by a parallel agent. Phase 5 web board
+components are already built and tested. This entry records the Phase 5 documentation
+deliverable added in advance.
+
+### Done
+
+**Web board implementation** (built alongside Phase 4 infrastructure):
+
+- `apps/web/src/hooks/useTaskBoard.ts` — single hook owning org/project selection,
+  shared `BoardFilterState`, mutation error state, and aria-live announcements.
+- `apps/web/src/components/KanbanBoard.tsx` — `@dnd-kit/core` DnD context with per-status
+  `ConnectedBoardColumn` children, each issuing independent `GET_BOARD_COLUMN_TASKS` queries
+  with keyset `fetchMore` for load-more pagination.
+- `apps/web/src/components/BoardColumn.tsx` — droppable column with skeleton, error,
+  empty, and paginated card states.
+- `apps/web/src/components/TaskCard.tsx` — draggable card with priority pill, overdue
+  badge, label chips, assignee, and an accessible status-change selector for keyboard users.
+- `apps/web/src/components/SummaryPanel.tsx` — KPI tiles (total, overdue, completed,
+  urgent/high) plus a Recharts bar chart toggling between priority and status breakdowns,
+  with an accessible `<table>` for screen readers.
+- `apps/web/src/components/FilterBar.tsx` — search (2-char min), assignee select,
+  due-date range, overdue checkbox, priority chips, label chips; clear-all with active count.
+- `apps/web/src/components/BoardHeader.tsx` — org/project switchers, role badge, sign-in
+  button.
+- `apps/web/src/components/AuthGate.tsx` — seeded persona buttons + paste-token fallback;
+  token held in JS memory only (never localStorage).
+- `apps/web/src/components/BoardStates.tsx` — explicit loading skeleton, error, and empty
+  states with UNAUTHENTICATED/FORBIDDEN distinction.
+- `apps/web/src/lib/board-cache.ts` — `applyMoveTaskToCache` for optimistic DnD updates
+  (source column, destination column, `taskSummary` byStatus counts); `buildColumnFilter`
+  / `buildSummaryFilter`; Apollo `createCacheConfig` with `keyArgs` and merge policy.
+- `apps/web/src/lib/apollo.ts` — `ApolloClient` with `ErrorLink` for 401/403, `SetContextLink`
+  for in-memory Bearer, shared `InMemoryCache` config.
+- `apps/web/src/lib/auth.ts` — seeded personas, `signInWithDevEmail` via `/auth/dev-token`,
+  in-memory token store.
+- `apps/web/DESIGN_DECISIONS.md` — 330 prose words across four sections: state architecture,
+  cache update strategy, drag-and-drop, loading/error/empty states.
+
+**Component tests** (17 passing):
+
+- `board-cache.test.ts` — filter builder, active-filter counter, `applyMoveTaskToCache`
+  round-trip through real `InMemoryCache`.
+- `FilterBar.test.tsx` — search validation guidance, unassignedOnly/assigneeIds exclusion,
+  clear-filters.
+- `BoardColumn.test.tsx` — loading skeleton, task + overdue + count + load-more + keyboard
+  move, viewer disabled + empty-state.
+- `SummaryPanel.test.tsx` — loading, error/retry, KPI values, chart toggle.
+- `App.test.tsx` — loading skeleton, 401 → AuthGate, network error → retry → recovery,
+  load-more pagination + optimistic moveTask rollback on CONFLICT, 403, viewer read-only.
+
+### Gates (run 2026-12-05, this machine)
+
+| Gate         | Command                                   | Result                                  |
+| ------------ | ----------------------------------------- | --------------------------------------- |
+| Lint         | `npm run lint`                            | 0 errors, 0 warnings                    |
+| Format       | `npm run format:check`                    | clean                                   |
+| Typecheck    | `npm run typecheck`                       | clean (api, web)                        |
+| Tests        | `npm test`                                | **84 passed** (API 67 + web 17)         |
+| Build        | `npm run build`                           | web Vite 907 kB (single bundle warning) |
+| Schema drift | `npm run schema:check`                    | matches migrations                      |
+| Audit        | `npm audit --omit=dev --audit-level=high` | 0 vulnerabilities                       |
+
+### Open risks
+
+- **Bundle size.** The web bundle is 908 kB (268 kB gzip) — Recharts and @dnd-kit account
+  for most of the weight. Vite warns but the build succeeds. Code-splitting is in
+  `docs/FUTURE_WORK.md`.
+- **Phase 4 not complete.** The web board is wired to call `/graphql`; it will not render
+  real data until Phase 4 resolvers are live. All 17 web tests use mocks and pass now.
+- **DnD delivered.** `@dnd-kit/core` is wired (PointerSensor + KeyboardSensor). A7 noted
+  DnD as a stretch item; it is included because all required items were green first.
+
+### Next phase (4 → then 6)
+
+Phase 4 (API resolvers, auth endpoint, DESIGN_DECISIONS.md) is being completed by the
+parallel agent. Once Phase 4 gates pass, Phase 6 (benchmarks) follows.

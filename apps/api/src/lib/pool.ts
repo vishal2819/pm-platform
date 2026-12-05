@@ -11,18 +11,12 @@ export function createPool(env: AppEnv): Pool {
     max: 20,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,
-    // statement_timeout and idle_in_transaction_session_timeout set via options
-    // pg doesn't support these directly in config, so we set them on checkout
+    // why: server-side startup options, not a 'connect' handler. pg does not await async
+    // listeners, so a SET issued there could race the first query on a fresh connection.
+    options: '-c statement_timeout=5000 -c idle_in_transaction_session_timeout=10000',
   };
 
   pool = new Pool(config);
-
-  // Set timeouts on each new connection
-  pool.on('connect', async (client) => {
-    await client.query("SET statement_timeout = '5s'");
-    await client.query("SET idle_in_transaction_session_timeout = '10s'");
-  });
-
   return pool;
 }
 
