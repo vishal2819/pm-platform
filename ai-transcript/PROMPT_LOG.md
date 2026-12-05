@@ -135,3 +135,41 @@ shipped):
   `pm_owner`, definer flags and `search_path`/`ROWS` settings; `npm test` = 32 API +
   1 web passed on a reset-and-re-migrated database. `part1/schema.sql` re-exported;
   `schema:check` matches.
+
+## Phase 2 — Part 1.2 technical documentation
+
+**[Me]** Continue to Phase 2. Part 1.2: write `part1/TECHNICAL_DOCUMENTATION.md`
+(1,000-1,500 words of prose) from `part1/schema.sql`, `part1/schema.graphql` and the
+ADRs only, covering the data-model rationale with an ER diagram, the query patterns
+for common operations, the indexing strategy with EXPLAIN-backed reasoning, the
+multi-tenancy isolation approach and the migration strategy. Run `EXPLAIN
+(ANALYZE, BUFFERS)` as `pm_app` inside a request-shaped transaction for the board
+column, my-overdue-across-projects, taskSummary and a plain task fetch; check whether
+the RLS membership subquery is an InitPlan/hashed SubPlan (once per statement) or
+per-row, and save the full plans plus the exact commands to `docs/benchmarks/explain/`.
+The 2,400-task seed is small — the planner may pick seq scans, don't hide that;
+also generate a 200k+ task scratch dataset in a scratch database and re-run the
+plans there (ILLUSTRATIVE volume, MEASURED timings). If the evidence contradicts
+ADR 0004 or A3, say so plainly, update the ADR/assumption and stop to report;
+propose schema changes, don't make them.
+
+**[Agent]** Wrote the doc (1,058 words of prose, counted with `scripts/wordcount.mjs`,
+excluding fenced code, Mermaid and tables) with all five sections plus "Known
+limitations and next steps". EXPLAIN evidence in `docs/benchmarks/explain/`:
+
+- `seed-explains.sql/.out.txt` — the four patterns on the seeded 2,400-task `pm`
+  database, as `pm_app` inside `BEGIN; set_config('app.current_user_id', …, true); …
+ROLLBACK;`. Board column 4.5 ms cold / 0.2 ms warm on `tasks_column_position_uq`;
+  my-overdue 4.6 ms on `tasks_assignee_due_idx`; taskSummary 0.3-1.8 ms each,
+  index-only scans on `tasks_summary_idx` with zero heap fetches; plain fetch 0.55 ms.
+- `bench-explains.sql/.out.txt` — scratch `pm_bench` database, 240,000 tasks in one
+  project (ILLUSTRATIVE volume, MEASURED timings, created via migrations + one bulk
+  INSERT, `postgres:18.7-alpine` in docker). Board stays index-driven at 2.9 ms;
+  my-overdue 29 ms for a top-100 over 8,000 matches; plain fetch 1.0 ms; the
+  taskSummary aggregates switch to a sequential scan (38-54 ms) — one project holds
+  the whole table, so a single scan is cheaper than 200k index visits; recorded as a
+  known limitation, not hidden. `bench-after-analyze.sql/.out.txt` re-runs them
+  after `VACUUM ANALYZE`; seq scan persists.
+- **A3 verified:** the `app.current_org_ids()` RLS subquery shows as a hashed
+  SubPlan with `loops=1` in every plan — once per statement, never per row. No plan
+  contradicts ADR 0004 or A3; no schema change made or proposed.

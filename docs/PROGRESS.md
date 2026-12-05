@@ -246,5 +246,56 @@ activity/settings, RLS policies, indexes with justifications, `part1/schema.grap
 
 ### Next phase (2)
 
-Part 1.2: data-model rationale, ER diagram, query patterns, EXPLAIN-backed index reasoning,
-isolation and migration strategy, 1,000–1,500 words.
+Part 1.2: done in Phase 2 below.
+
+## Phase 2 - Part 1.2 technical documentation
+
+### Done
+
+- `part1/TECHNICAL_DOCUMENTATION.md` (1,050 words of prose, MEASURED by `scripts/wordcount.mjs`),
+  five sections: data-model rationale + Mermaid ER, query patterns with the real SQL the
+  Phase 4 repositories will run, indexing strategy with EXPLAIN-backed claims, multi-tenancy
+  isolation, and the expand/contract / backfill / forward-only migration strategy, plus a
+  "Known limitations and next steps" section.
+- EXPLAIN (ANALYZE, BUFFERS) as `pm_app` inside a request-shaped transaction
+  (`set_config('app.current_user_id', '<uuid>', true)`), two datasets, all in
+  `docs/benchmarks/explain/`:
+  - `seed-explains.*` — seeded `pm` (2,400 tasks): every pattern is index-driven. Board column
+    4.5 ms cold / 0.2 ms warm on `tasks_column_position_uq`; my-overdue 4.6 ms on
+    `tasks_assignee_due_idx` (planner estimated 40, returned the 100-row limit); taskSummary
+    0.3-1.8 ms each, index-only on `tasks_summary_idx` with zero heap fetches; plain fetch
+    0.55 ms.
+  - `bench-explains.*` + `bench-after-analyze.*` — scratch `pm_bench` database, 240,000 tasks in
+    one project (ILLUSTRATIVE volume, MEASURED timings). Board stays index-driven at 2.9 ms;
+    my-overdue 29 ms for the top 100 over 8,000 matches; plain fetch 1.0 ms; the taskSummary
+    aggregates switch to a sequential scan (38-54 ms) because one project holds the whole table
+    — expected planner behaviour, recorded as a known limitation, not hidden.
+- A3 check: the RLS membership helper runs as a **hashed SubPlan, `loops=1`** in every plan —
+  once per statement, never per row. No plan contradicts ADR 0004 or A3; no schema change was
+  made or proposed.
+
+### Gates (run 2026-12-05, this machine)
+
+| Gate    | Command                                   | Result                                                |
+| ------- | ----------------------------------------- | ----------------------------------------------------- |
+| Lint    | `npm run lint`                            | 0 errors                                              |
+| Format  | `npm run format:check`                    | clean (one Prettier pass over the two new docs first) |
+| Types   | `npm run typecheck`                       | clean                                                 |
+| Tests   | `npm test`                                | 32 API + 1 web passed                                 |
+| Build   | `npm run build`                           | built                                                 |
+| Schema  | `npm run schema:check`                    | matches the migrations                                |
+| Audit   | `npm audit --omit=dev --audit-level=high` | 0 vulnerabilities                                     |
+| Compose | `docker compose config`                   | valid                                                 |
+
+### Open risks
+
+- The 240k-row scratch data lives in `pm_bench`, a throwaway database; it is not in the repo
+  and not part of any gate. The dataset was bulk-loaded ad hoc (`generate_series`); the
+  Phase 6 harness makes that repeatable.
+- Phase 6's benchmark harness replaces these one-off EXPLAIN runs with repeatable p50/p95
+  measurements.
+
+### Next phase (3)
+
+Part 1.3: architecture critique of the schema — N+1 risks, consistency challenges, and what
+the schema would have to support for the Part 3 performance targets.

@@ -1,0 +1,199 @@
+BEGIN
+              set_config              
+--------------------------------------
+ 01a245c7-472c-704c-b385-15371e5ac6dc
+(1 row)
+
+                                                                         QUERY PLAN                                                                         
+------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=1.38..68.03 rows=101 width=59) (actual time=2.609..2.867 rows=101.00 loops=1)
+   Buffers: shared hit=132 read=6 dirtied=1
+   I/O Timings: shared read=1.456
+   ->  Incremental Sort  (cost=1.38..16020.41 rows=24276 width=59) (actual time=2.608..2.860 rows=101.00 loops=1)
+         Sort Key: t."position" COLLATE "C", t.id
+         Presorted Key: t."position"
+         Full-sort Groups: 4  Sort Method: quicksort  Average Memory: 29kB  Peak Memory: 29kB
+         Buffers: shared hit=132 read=6 dirtied=1
+         I/O Timings: shared read=1.456
+         ->  Index Scan using tasks_column_position_uq on tasks t  (cost=0.76..14927.99 rows=24276 width=59) (actual time=2.521..2.772 rows=102.00 loops=1)
+               Index Cond: ((project_id = '01a245c7-8019-7b63-802f-f6d30d018c03'::uuid) AND (status_id = '01a245c7-b9e2-7970-bdfe-64c72767e665'::uuid))
+               Filter: (ANY (organization_id = (hashed SubPlan 1).col1))
+               Index Searches: 1
+               Buffers: shared hit=123 read=6 dirtied=1
+               I/O Timings: shared read=1.456
+               SubPlan 1
+                 ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=2.374..2.419 rows=1.00 loops=1)
+                       Buffers: shared hit=107 read=5 dirtied=1
+                       I/O Timings: shared read=1.271
+                       ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.001 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=235 read=1 dirtied=2
+   I/O Timings: shared read=0.417
+ Planning Time: 1.970 ms
+ Execution Time: 2.934 ms
+(25 rows)
+
+                                                                                          QUERY PLAN                                                                                           
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=1.40..69.65 rows=101 width=59) (actual time=0.123..1.141 rows=101.00 loops=1)
+   Buffers: shared hit=18 read=1
+   I/O Timings: shared read=0.870
+   ->  Incremental Sort  (cost=1.40..16370.07 rows=24225 width=59) (actual time=0.122..1.134 rows=101.00 loops=1)
+         Sort Key: t."position" COLLATE "C", t.id
+         Presorted Key: t."position"
+         Full-sort Groups: 4  Sort Method: quicksort  Average Memory: 29kB  Peak Memory: 29kB
+         Buffers: shared hit=18 read=1
+         I/O Timings: shared read=0.870
+         ->  Index Scan using tasks_column_position_uq on tasks t  (cost=0.76..15279.95 rows=24225 width=59) (actual time=0.079..1.084 rows=102.00 loops=1)
+               Index Cond: ((project_id = '01a245c7-8019-7b63-802f-f6d30d018c03'::uuid) AND (status_id = '01a245c7-b9e2-7970-bdfe-64c72767e665'::uuid) AND ("position" >= '0000000501'::text))
+               Filter: ((ANY (organization_id = (hashed SubPlan 1).col1)) AND (ROW("position", id) > ROW('0000000501'::text, '01a245c9-fb53-7a94-9840-03a36bab060a'::uuid)))
+               Index Searches: 1
+               Buffers: shared hit=18 read=1
+               I/O Timings: shared read=0.870
+               SubPlan 1
+                 ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=0.043..0.054 rows=1.00 loops=1)
+                       Buffers: shared hit=2
+                       ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.001 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=13
+ Planning Time: 0.196 ms
+ Execution Time: 1.218 ms
+(23 rows)
+
+                                                                       QUERY PLAN                                                                        
+---------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=1995.83..1996.08 rows=100 width=69) (actual time=29.000..29.009 rows=100.00 loops=1)
+   Buffers: shared hit=8019 read=1
+   I/O Timings: shared read=0.333
+   ->  Sort  (cost=1995.83..1997.33 rows=601 width=69) (actual time=28.999..29.003 rows=100.00 loops=1)
+         Sort Key: t.due_date, t.id
+         Sort Method: top-N heapsort  Memory: 38kB
+         Buffers: shared hit=8019 read=1
+         I/O Timings: shared read=0.333
+         ->  Index Scan using tasks_assignee_due_idx on tasks t  (cost=0.88..1972.86 rows=601 width=69) (actual time=0.481..27.141 rows=8000.00 loops=1)
+               Index Cond: ((assignee_id = app.current_user_id()) AND (due_date IS NOT NULL) AND (due_date < CURRENT_DATE))
+               Filter: (ANY (organization_id = (hashed SubPlan 1).col1))
+               Index Searches: 2
+               Buffers: shared hit=8016 read=1
+               I/O Timings: shared read=0.333
+               SubPlan 1
+                 ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=0.060..0.074 rows=1.00 loops=1)
+                       Buffers: shared hit=2
+                       ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.001 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=20
+ Planning Time: 0.294 ms
+ Execution Time: 29.059 ms
+(22 rows)
+
+                                                                          QUERY PLAN                                                                          
+--------------------------------------------------------------------------------------------------------------------------------------------------------------
+ HashAggregate  (cost=10199.34..10199.39 rows=5 width=24) (actual time=54.066..54.069 rows=5.00 loops=1)
+   Group Key: tasks.status_id
+   Batches: 1  Memory Usage: 32kB
+   Buffers: shared hit=6001
+   ->  Seq Scan on tasks  (cost=0.34..9599.34 rows=120000 width=16) (actual time=0.070..36.540 rows=240000.00 loops=1)
+         Filter: ((deleted_at IS NULL) AND (ANY (organization_id = (hashed SubPlan 1).col1)) AND (project_id = '01a245c7-8019-7b63-802f-f6d30d018c03'::uuid))
+         Buffers: shared hit=6001
+         SubPlan 1
+           ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=0.042..0.050 rows=1.00 loops=1)
+                 Buffers: shared hit=2
+                 ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.001 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=13
+ Planning Time: 0.138 ms
+ Execution Time: 54.186 ms
+(15 rows)
+
+                                                                          QUERY PLAN                                                                          
+--------------------------------------------------------------------------------------------------------------------------------------------------------------
+ HashAggregate  (cost=10199.34..10199.39 rows=5 width=10) (actual time=47.893..47.896 rows=5.00 loops=1)
+   Group Key: tasks.priority
+   Batches: 1  Memory Usage: 32kB
+   Buffers: shared hit=6001
+   ->  Seq Scan on tasks  (cost=0.34..9599.34 rows=120000 width=2) (actual time=0.070..30.422 rows=240000.00 loops=1)
+         Filter: ((deleted_at IS NULL) AND (ANY (organization_id = (hashed SubPlan 1).col1)) AND (project_id = '01a245c7-8019-7b63-802f-f6d30d018c03'::uuid))
+         Buffers: shared hit=6001
+         SubPlan 1
+           ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=0.044..0.054 rows=1.00 loops=1)
+                 Buffers: shared hit=2
+                 ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.001 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=15
+ Planning Time: 0.186 ms
+ Execution Time: 48.010 ms
+(15 rows)
+
+                                                                          QUERY PLAN                                                                          
+--------------------------------------------------------------------------------------------------------------------------------------------------------------
+ HashAggregate  (cost=10199.34..10199.35 rows=1 width=24) (actual time=48.254..48.256 rows=2.00 loops=1)
+   Group Key: tasks.assignee_id
+   Batches: 1  Memory Usage: 32kB
+   Buffers: shared hit=6001
+   ->  Seq Scan on tasks  (cost=0.34..9599.34 rows=120000 width=16) (actual time=0.084..32.070 rows=240000.00 loops=1)
+         Filter: ((deleted_at IS NULL) AND (ANY (organization_id = (hashed SubPlan 1).col1)) AND (project_id = '01a245c7-8019-7b63-802f-f6d30d018c03'::uuid))
+         Buffers: shared hit=6001
+         SubPlan 1
+           ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=0.042..0.060 rows=1.00 loops=1)
+                 Buffers: shared hit=2
+                 ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.000 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=1
+ Planning Time: 0.114 ms
+ Execution Time: 48.321 ms
+(15 rows)
+
+                                                                                                      QUERY PLAN                                                                                                       
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=10805.31..10805.32 rows=1 width=8) (actual time=19.899..19.900 rows=1.00 loops=1)
+   Buffers: shared hit=6001
+   ->  Seq Scan on tasks  (cost=0.34..10799.34 rows=2386 width=0) (actual time=0.105..19.027 rows=24000.00 loops=1)
+         Filter: ((deleted_at IS NULL) AND (due_date IS NOT NULL) AND (ANY (organization_id = (hashed SubPlan 1).col1)) AND (project_id = '01a245c7-8019-7b63-802f-f6d30d018c03'::uuid) AND (due_date < CURRENT_DATE))
+         Rows Removed by Filter: 216000
+         Buffers: shared hit=6001
+         SubPlan 1
+           ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=0.064..0.081 rows=1.00 loops=1)
+                 Buffers: shared hit=2
+                 ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.001 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=1
+ Planning Time: 0.089 ms
+ Execution Time: 19.969 ms
+(14 rows)
+
+                                                                          QUERY PLAN                                                                          
+--------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=9899.34..9899.35 rows=1 width=8) (actual time=38.159..38.160 rows=1.00 loops=1)
+   Buffers: shared hit=6001
+   ->  Seq Scan on tasks  (cost=0.34..9599.34 rows=120000 width=0) (actual time=0.077..29.948 rows=240000.00 loops=1)
+         Filter: ((deleted_at IS NULL) AND (ANY (organization_id = (hashed SubPlan 1).col1)) AND (project_id = '01a245c7-8019-7b63-802f-f6d30d018c03'::uuid))
+         Buffers: shared hit=6001
+         SubPlan 1
+           ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=0.041..0.054 rows=1.00 loops=1)
+                 Buffers: shared hit=2
+                 ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.001 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=1
+ Planning Time: 0.080 ms
+ Execution Time: 38.221 ms
+(13 rows)
+
+                                                      QUERY PLAN                                                       
+-----------------------------------------------------------------------------------------------------------------------
+ Index Scan using tasks_pkey on tasks  (cost=0.76..8.78 rows=1 width=190) (actual time=1.009..1.010 rows=1.00 loops=1)
+   Index Cond: (id = '01a245c9-fb53-7a94-9840-03a36bab060a'::uuid)
+   Filter: (ANY (organization_id = (hashed SubPlan 1).col1))
+   Index Searches: 1
+   Buffers: shared hit=4 read=2
+   I/O Timings: shared read=0.898
+   SubPlan 1
+     ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=0.064..0.078 rows=1.00 loops=1)
+           Buffers: shared hit=2
+           ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.001 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=15
+ Planning Time: 0.190 ms
+ Execution Time: 1.032 ms
+(14 rows)
+
+ROLLBACK

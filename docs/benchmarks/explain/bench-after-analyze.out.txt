@@ -1,0 +1,61 @@
+BEGIN
+              set_config              
+--------------------------------------
+ 01a245c7-472c-704c-b385-15371e5ac6dc
+(1 row)
+
+                                                                          QUERY PLAN                                                                          
+--------------------------------------------------------------------------------------------------------------------------------------------------------------
+ HashAggregate  (cost=10199.34..10199.39 rows=5 width=24) (actual time=67.719..67.721 rows=5.00 loops=1)
+   Group Key: tasks.status_id
+   Batches: 1  Memory Usage: 32kB
+   Buffers: shared hit=6114
+   ->  Seq Scan on tasks  (cost=0.34..9599.34 rows=120000 width=16) (actual time=1.097..49.417 rows=240000.00 loops=1)
+         Filter: ((deleted_at IS NULL) AND (ANY (organization_id = (hashed SubPlan 1).col1)) AND (project_id = '01a245c7-8019-7b63-802f-f6d30d018c03'::uuid))
+         Buffers: shared hit=6114
+         SubPlan 1
+           ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=1.054..1.069 rows=1.00 loops=1)
+                 Buffers: shared hit=115
+                 ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.001 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=234
+ Planning Time: 1.483 ms
+ Execution Time: 68.005 ms
+(15 rows)
+
+                                                                                                      QUERY PLAN                                                                                                       
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=10805.14..10805.15 rows=1 width=8) (actual time=18.828..18.830 rows=1.00 loops=1)
+   Buffers: shared hit=6001
+   ->  Seq Scan on tasks  (cost=0.34..10799.34 rows=2320 width=0) (actual time=0.068..17.961 rows=24000.00 loops=1)
+         Filter: ((deleted_at IS NULL) AND (due_date IS NOT NULL) AND (ANY (organization_id = (hashed SubPlan 1).col1)) AND (project_id = '01a245c7-8019-7b63-802f-f6d30d018c03'::uuid) AND (due_date < CURRENT_DATE))
+         Rows Removed by Filter: 216000
+         Buffers: shared hit=6001
+         SubPlan 1
+           ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=0.040..0.051 rows=1.00 loops=1)
+                 Buffers: shared hit=2
+                 ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.001 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=4
+ Planning Time: 0.124 ms
+ Execution Time: 18.884 ms
+(14 rows)
+
+                                                                          QUERY PLAN                                                                          
+--------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=9899.34..9899.35 rows=1 width=8) (actual time=39.613..39.615 rows=1.00 loops=1)
+   Buffers: shared hit=6001
+   ->  Seq Scan on tasks  (cost=0.34..9599.34 rows=120000 width=0) (actual time=0.085..30.975 rows=240000.00 loops=1)
+         Filter: ((deleted_at IS NULL) AND (ANY (organization_id = (hashed SubPlan 1).col1)) AND (project_id = '01a245c7-8019-7b63-802f-f6d30d018c03'::uuid))
+         Buffers: shared hit=6001
+         SubPlan 1
+           ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=0.045..0.059 rows=1.00 loops=1)
+                 Buffers: shared hit=2
+                 ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.001 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=1
+ Planning Time: 0.095 ms
+ Execution Time: 39.693 ms
+(13 rows)
+
+ROLLBACK
