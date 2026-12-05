@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+package-lock.json
+
+# Provided by the assessment; not ours to reformat.
+docs/ASSIGNMENT.md
+
+# Generated from migrations by `npm run schema:export`.
+part1/schema.sql

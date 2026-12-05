@@ -1,0 +1,17 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Environment files may hold secrets. Only the example is tracked.
+.env
+.env.*
+!.env.example
+
+*.log
+.vite/
+.DS_Store
+Thumbs.db
+
+# Generated schema dump, written atomically by apps/api/scripts/export-schema.mjs
+part1/schema.sql.tmp
