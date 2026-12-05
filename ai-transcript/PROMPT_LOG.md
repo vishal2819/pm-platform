@@ -10,8 +10,8 @@ assessment: `session-main.md` (the main build session, Phases 0–8), `session-p
 separate frontend/backend connection session), and `session-subagents.md` (every child session
 spawned for the phase tasks, in creation order). Each file exports the user prompts, assistant
 replies, tool calls and tool output verbatim; internal reasoning traces are omitted because they
-are model working state, not prompts or replies. `phase-01-build.md` is an earlier partial snapshot
-of the main session and is kept as supplied. The exports were produced on 2026-12-06 from session
+are model working state, not prompts or replies. The earlier partial `phase-01-build.md` snapshot was
+removed as a duplicate of `session-main.md`. The exports were produced on 2026-12-06 from session
 storage — nothing in them is reconstructed from memory.
 
 ---

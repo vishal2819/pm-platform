@@ -953,9 +953,8 @@ replaced by a 748-word draft; the candidate must still review, revise and own it
 
 ### Audit — links and consistency
 
-- Every relative markdown link outside generated artifacts, `.superpowers/` and `ai-transcript/raw/`
-  was resolved with a script: 18 links, 0 missing (README, PROGRESS, RFC and the new prompting
-  strategy doc).
+- Every relative markdown link outside generated artifacts and `ai-transcript/raw/` was resolved
+  with a script: 18 links, 0 missing (README, PROGRESS, RFC and the new prompting strategy doc).
 - Status tables agree: PROGRESS row 8 flipped from "Not started" to **Done**; README status is
   "Phases 0–8 done". No forward-looking "next phase" claim remains outside the historical phase
   logs, which are left as written.
@@ -977,8 +976,32 @@ Part 1.3 critique run), `session-frontend-and-backend-connect-in-browser.md`, an
 `session-subagents.md` (every child session, in creation order). They were generated on 2026-12-06
 from the local OpenCode session store by `scripts/export-opencode-transcript.mjs`; user prompts,
 assistant replies, tool calls and tool output are verbatim. Internal reasoning traces are omitted
-on purpose (model working state, not prompts or replies), and `phase-01-build.md` is an earlier
-partial snapshot of the main session, kept as supplied. Nothing was reconstructed from memory.
+on purpose (model working state, not prompts or replies). The earlier partial `phase-01-build.md`
+snapshot was removed as a duplicate of `session-main.md`. Nothing was reconstructed from memory.
+
+### Submission cleanup
+
+Removed files that no deliverable references: `.superpowers/` (agent briefs and task reports),
+`SECURITY_REVIEW.md` (an unreferenced zero-finding review; `SECURITY.md` is the posture document),
+and the superseded `ai-transcript/raw/phase-01-build.md`. No required deliverable was removed; the
+repo map and links still resolve.
+
+### Post-audit polish
+
+A final manual pass fixed three presentational defects, each verified in the running app or by a
+test:
+
+- **Blank page below the board.** The column scroller's full card list leaked into the document
+  scroll height: the 2,100-task board measured 8,941 px tall against 1,278 px of real content, so
+  scrolling continued into empty canvas. `contain: paint` on `.board-column__body` contains the
+  overflow; the document is now 1,278 px and ends at the board's bottom padding.
+- **Raw ISO due dates.** Cards rendered `2026-11-24T18:30:00.000Z`; `formatDueDate` now renders
+  `24 Nov 2026` in UTC (matching `isTaskOverdue`), with an assertion in `BoardColumn.test.tsx`.
+- **Dev persona sign-in was broken.** `POST /auth/dev-token` looked up `users` as `pm_app` before
+  any session existed, and RLS returned zero rows, so every persona click 404'd. The dev-only route
+  now uses the owner connection (the route 404s in production); `.env.example`, `env.ts` and
+  `SECURITY.md` state that scoped exception, and `apps/api/tests/dev-token.test.ts` covers the
+  exchange and the unknown-email 404.
 
 ### Open risks
 
@@ -996,16 +1019,16 @@ partial snapshot of the main session, kept as supplied. Nothing was reconstructe
 
 ### Final gates (working tree, 2026-12-06, this machine)
 
-All commands run from the repo root on the tree this section is committed with, after the final
-documentation edits; `npm test` used the local `pm_test` database in the `pm-postgres` container.
+All commands run from the repo root on the tree this section is committed with, after the post-audit
+polish; `npm test` used the local `pm_test` database in the `pm-postgres` container.
 
 | Gate         | Command                                   | Result (actual final line)                                |
 | ------------ | ----------------------------------------- | --------------------------------------------------------- |
 | Lint         | `npm run lint`                            | exit 0 — `eslint . --max-warnings 0` reported nothing     |
 | Format       | `npm run format:check`                    | exit 0 — `All matched files use Prettier code style!`     |
 | Typecheck    | `npm run typecheck`                       | exit 0 — api + web `tsc --noEmit`, no errors              |
-| Tests        | `npm test`                                | exit 0 — API 22 files / 228 tests; web 5 files / 17 tests |
-| Build        | `npm run build`                           | exit 0 — `✓ built in 445ms` (web 907.94 kB, size warning) |
+| Tests        | `npm test`                                | exit 0 — API 23 files / 230 tests; web 5 files / 17 tests |
+| Build        | `npm run build`                           | exit 0 — `✓ built in 451ms` (web 908.16 kB, size warning) |
 | Schema drift | `npm run schema:check`                    | exit 0 — `part1/schema.sql matches the migrations.`       |
 | Prod audit   | `npm audit --omit=dev --audit-level=high` | exit 0 — `found 0 vulnerabilities`                        |
 | Compose      | `docker compose config --quiet`           | exit 0 — no output                                        |
