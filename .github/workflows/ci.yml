@@ -66,7 +66,10 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      # `npm run db:migrate` is added in Phase 1 with the migration runner.
+      # `npm test` migrates the separate pm_test database itself (tests/global-setup.ts).
+      - name: Migrate application database
+        run: npm run db:migrate
+
       - name: Test
         run: npm test
 

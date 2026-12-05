@@ -1,0 +1,972 @@
+-- GENERATED FILE - do not edit by hand.
+-- Source of truth: apps/api/src/db/migrations/*.sql
+-- Regenerate: npm run schema:export   |   Verify: npm run schema:check
+--
+-- PostgreSQL database dump
+--
+
+-- Dumped from database version 18.7
+-- Dumped by pg_dump version 18.7
+
+--
+-- Name: app; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA app;
+
+--
+-- Name: public; Type: SCHEMA; Schema: -; Owner: -
+--
+
+-- *not* creating schema, since initdb creates it
+
+--
+-- Name: citext; Type: EXTENSION; Schema: -; Owner: -
+--
+
+CREATE EXTENSION IF NOT EXISTS citext WITH SCHEMA public;
+
+--
+-- Name: EXTENSION citext; Type: COMMENT; Schema: -; Owner: -
+--
+
+COMMENT ON EXTENSION citext IS 'data type for case-insensitive character strings';
+
+--
+-- Name: membership_role; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public.membership_role AS ENUM (
+    'owner',
+    'admin',
+    'member',
+    'viewer'
+);
+
+--
+-- Name: status_category; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public.status_category AS ENUM (
+    'backlog',
+    'unstarted',
+    'started',
+    'completed',
+    'canceled'
+);
+
+--
+-- Name: create_organization(text, text); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.create_organization(p_name text, p_slug text) RETURNS uuid
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+DECLARE
+  v_user uuid := app.current_user_id();
+  v_org uuid;
+BEGIN
+  IF v_user IS NULL THEN
+    RAISE EXCEPTION 'app.current_user_id is not set' USING ERRCODE = '28000';
+  END IF;
+
+  INSERT INTO public.organizations (name, slug) VALUES (p_name, p_slug) RETURNING id INTO v_org;
+  INSERT INTO public.memberships (organization_id, user_id, role)
+    VALUES (v_org, v_user, 'owner');
+  INSERT INTO public.organization_settings (organization_id) VALUES (v_org);
+
+  RETURN v_org;
+END
+$$;
+
+--
+-- Name: current_org_ids(); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.current_org_ids() RETURNS SETOF uuid
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT m.organization_id
+  FROM public.memberships m
+  WHERE m.user_id = app.current_user_id()
+$$;
+
+--
+-- Name: current_user_id(); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.current_user_id() RETURNS uuid
+    LANGUAGE sql STABLE
+    AS $$
+  SELECT nullif(current_setting('app.current_user_id', true), '')::uuid
+$$;
+
+--
+-- Name: set_updated_at(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.set_updated_at() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  NEW.updated_at = now();
+  RETURN NEW;
+END;
+$$;
+
+--
+-- Name: activity_log; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.activity_log (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    organization_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    actor_id uuid,
+    action text NOT NULL,
+    field text,
+    old_value jsonb,
+    new_value jsonb,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT activity_log_action_check CHECK ((action ~ '^[a-z]+(\.[a-z_]+)+$'::text)),
+    CONSTRAINT activity_log_field_check CHECK (((field IS NULL) OR (field ~ '^[a-z][a-z0-9_]*$'::text)))
+);
+
+--
+-- Name: comments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.comments (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    organization_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    author_id uuid,
+    body text NOT NULL,
+    deleted_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT comments_body_check CHECK (((char_length(btrim(body)) >= 1) AND (char_length(btrim(body)) <= 10000)))
+);
+
+--
+-- Name: labels; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.labels (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    organization_id uuid NOT NULL,
+    name public.citext NOT NULL,
+    color text DEFAULT '#6B7280'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT labels_color_check CHECK ((color ~ '^#[0-9A-Fa-f]{6}$'::text)),
+    CONSTRAINT labels_name_check CHECK (((char_length(btrim((name)::text)) >= 1) AND (char_length(btrim((name)::text)) <= 60)))
+);
+
+--
+-- Name: memberships; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.memberships (
+    organization_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    role public.membership_role NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+--
+-- Name: organization_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.organization_settings (
+    organization_id uuid NOT NULL,
+    timezone text DEFAULT 'UTC'::text NOT NULL,
+    week_start smallint DEFAULT 1 NOT NULL,
+    board_page_size integer DEFAULT 50 NOT NULL,
+    members_can_invite boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT organization_settings_board_page_size_check CHECK (((board_page_size >= 10) AND (board_page_size <= 100))),
+    CONSTRAINT organization_settings_timezone_check CHECK (((char_length(btrim(timezone)) >= 1) AND (char_length(btrim(timezone)) <= 64))),
+    CONSTRAINT organization_settings_week_start_check CHECK (((week_start >= 0) AND (week_start <= 6)))
+);
+
+--
+-- Name: organizations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.organizations (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    name text NOT NULL,
+    slug public.citext NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT organizations_name_check CHECK (((char_length(btrim(name)) >= 1) AND (char_length(btrim(name)) <= 120))),
+    CONSTRAINT organizations_slug_check CHECK ((((slug)::text = lower((slug)::text)) AND ((slug)::text ~ '^[a-z0-9][a-z0-9-]{1,62}$'::text)))
+);
+
+--
+-- Name: TABLE organizations; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.organizations IS 'Tenant root. Every other tenant table points here via organization_id.';
+
+--
+-- Name: project_statuses; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_statuses (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    organization_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    name text NOT NULL,
+    category public.status_category NOT NULL,
+    sort_order integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT project_statuses_name_check CHECK (((char_length(btrim(name)) >= 1) AND (char_length(btrim(name)) <= 60))),
+    CONSTRAINT project_statuses_sort_order_check CHECK ((sort_order >= 0))
+);
+
+--
+-- Name: projects; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.projects (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    organization_id uuid NOT NULL,
+    name text NOT NULL,
+    key public.citext NOT NULL,
+    description text,
+    created_by uuid,
+    archived_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT projects_description_check CHECK ((char_length(description) <= 5000)),
+    CONSTRAINT projects_key_check CHECK (((key)::text ~ '^[A-Z]{2,6}$'::text)),
+    CONSTRAINT projects_name_check CHECK (((char_length(btrim(name)) >= 1) AND (char_length(btrim(name)) <= 120)))
+);
+
+--
+-- Name: schema_migrations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.schema_migrations (
+    filename text NOT NULL,
+    checksum text NOT NULL,
+    applied_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+--
+-- Name: task_labels; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.task_labels (
+    organization_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    label_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+--
+-- Name: tasks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tasks (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    organization_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    status_id uuid NOT NULL,
+    title text NOT NULL,
+    description text,
+    priority smallint DEFAULT 0 NOT NULL,
+    assignee_id uuid,
+    due_date date,
+    "position" text NOT NULL COLLATE pg_catalog."C",
+    created_by uuid,
+    completed_at timestamp with time zone,
+    deleted_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tasks_description_check CHECK ((char_length(description) <= 20000)),
+    CONSTRAINT tasks_position_check CHECK (("position" ~ '^[0-9A-Za-z]{1,64}$'::text)),
+    CONSTRAINT tasks_priority_check CHECK (((priority >= 0) AND (priority <= 4))),
+    CONSTRAINT tasks_title_check CHECK (((char_length(btrim(title)) >= 1) AND (char_length(btrim(title)) <= 500)))
+);
+
+--
+-- Name: COLUMN tasks.priority; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.tasks.priority IS '0 none, 1 low, 2 medium, 3 high, 4 urgent.';
+
+--
+-- Name: COLUMN tasks."position"; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.tasks."position" IS 'Fractional index (base62). One row moves on drag-and-drop.';
+
+--
+-- Name: users; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.users (
+    id uuid DEFAULT uuidv7() NOT NULL,
+    email public.citext NOT NULL,
+    display_name text NOT NULL,
+    timezone text DEFAULT 'UTC'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT users_display_name_check CHECK (((char_length(btrim(display_name)) >= 1) AND (char_length(btrim(display_name)) <= 120))),
+    CONSTRAINT users_email_check CHECK (((email)::text ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'::text)),
+    CONSTRAINT users_timezone_check CHECK (((char_length(btrim(timezone)) >= 1) AND (char_length(btrim(timezone)) <= 64)))
+);
+
+--
+-- Name: TABLE users; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.users IS 'Global identity. Visibility is limited to shared organizations by RLS.';
+
+--
+-- Name: activity_log activity_log_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.activity_log
+    ADD CONSTRAINT activity_log_pkey PRIMARY KEY (id);
+
+--
+-- Name: comments comments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.comments
+    ADD CONSTRAINT comments_pkey PRIMARY KEY (id);
+
+--
+-- Name: labels labels_organization_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.labels
+    ADD CONSTRAINT labels_organization_id_id_key UNIQUE (organization_id, id);
+
+--
+-- Name: labels labels_organization_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.labels
+    ADD CONSTRAINT labels_organization_id_name_key UNIQUE (organization_id, name);
+
+--
+-- Name: labels labels_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.labels
+    ADD CONSTRAINT labels_pkey PRIMARY KEY (id);
+
+--
+-- Name: memberships memberships_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.memberships
+    ADD CONSTRAINT memberships_pkey PRIMARY KEY (organization_id, user_id);
+
+--
+-- Name: organization_settings organization_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organization_settings
+    ADD CONSTRAINT organization_settings_pkey PRIMARY KEY (organization_id);
+
+--
+-- Name: organizations organizations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organizations
+    ADD CONSTRAINT organizations_pkey PRIMARY KEY (id);
+
+--
+-- Name: organizations organizations_slug_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organizations
+    ADD CONSTRAINT organizations_slug_key UNIQUE (slug);
+
+--
+-- Name: project_statuses project_statuses_organization_id_project_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_statuses
+    ADD CONSTRAINT project_statuses_organization_id_project_id_id_key UNIQUE (organization_id, project_id, id);
+
+--
+-- Name: project_statuses project_statuses_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_statuses
+    ADD CONSTRAINT project_statuses_pkey PRIMARY KEY (id);
+
+--
+-- Name: project_statuses project_statuses_sort_order_uq; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_statuses
+    ADD CONSTRAINT project_statuses_sort_order_uq UNIQUE (organization_id, project_id, sort_order) DEFERRABLE;
+
+--
+-- Name: projects projects_organization_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.projects
+    ADD CONSTRAINT projects_organization_id_id_key UNIQUE (organization_id, id);
+
+--
+-- Name: projects projects_organization_id_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.projects
+    ADD CONSTRAINT projects_organization_id_key_key UNIQUE (organization_id, key);
+
+--
+-- Name: projects projects_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.projects
+    ADD CONSTRAINT projects_pkey PRIMARY KEY (id);
+
+--
+-- Name: schema_migrations schema_migrations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.schema_migrations
+    ADD CONSTRAINT schema_migrations_pkey PRIMARY KEY (filename);
+
+--
+-- Name: task_labels task_labels_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.task_labels
+    ADD CONSTRAINT task_labels_pkey PRIMARY KEY (task_id, label_id);
+
+--
+-- Name: tasks tasks_organization_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tasks
+    ADD CONSTRAINT tasks_organization_id_id_key UNIQUE (organization_id, id);
+
+--
+-- Name: tasks tasks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tasks
+    ADD CONSTRAINT tasks_pkey PRIMARY KEY (id);
+
+--
+-- Name: users users_email_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.users
+    ADD CONSTRAINT users_email_key UNIQUE (email);
+
+--
+-- Name: users users_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.users
+    ADD CONSTRAINT users_pkey PRIMARY KEY (id);
+
+--
+-- Name: activity_task_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX activity_task_idx ON public.activity_log USING btree (organization_id, task_id, created_at DESC, id DESC);
+
+--
+-- Name: comments_task_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX comments_task_idx ON public.comments USING btree (organization_id, task_id, created_at, id) WHERE (deleted_at IS NULL);
+
+--
+-- Name: memberships_user_org_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX memberships_user_org_idx ON public.memberships USING btree (user_id, organization_id);
+
+--
+-- Name: task_labels_label_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX task_labels_label_idx ON public.task_labels USING btree (organization_id, label_id);
+
+--
+-- Name: tasks_assignee_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tasks_assignee_due_idx ON public.tasks USING btree (organization_id, assignee_id, due_date) WHERE ((deleted_at IS NULL) AND (assignee_id IS NOT NULL));
+
+--
+-- Name: tasks_board_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tasks_board_idx ON public.tasks USING btree (organization_id, project_id, status_id, "position", id) WHERE (deleted_at IS NULL);
+
+--
+-- Name: tasks_column_position_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX tasks_column_position_uq ON public.tasks USING btree (project_id, status_id, "position") WHERE (deleted_at IS NULL);
+
+--
+-- Name: tasks_summary_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tasks_summary_idx ON public.tasks USING btree (organization_id, project_id) INCLUDE (status_id, priority, assignee_id, due_date) WHERE (deleted_at IS NULL);
+
+--
+-- Name: comments comments_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER comments_set_updated_at BEFORE UPDATE ON public.comments FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+--
+-- Name: memberships memberships_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER memberships_set_updated_at BEFORE UPDATE ON public.memberships FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+--
+-- Name: organization_settings organization_settings_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER organization_settings_set_updated_at BEFORE UPDATE ON public.organization_settings FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+--
+-- Name: organizations organizations_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER organizations_set_updated_at BEFORE UPDATE ON public.organizations FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+--
+-- Name: project_statuses project_statuses_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER project_statuses_set_updated_at BEFORE UPDATE ON public.project_statuses FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+--
+-- Name: projects projects_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER projects_set_updated_at BEFORE UPDATE ON public.projects FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+--
+-- Name: tasks tasks_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tasks_set_updated_at BEFORE UPDATE ON public.tasks FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+--
+-- Name: users users_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER users_set_updated_at BEFORE UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+--
+-- Name: activity_log activity_log_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.activity_log
+    ADD CONSTRAINT activity_log_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: activity_log activity_log_organization_id_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.activity_log
+    ADD CONSTRAINT activity_log_organization_id_task_id_fkey FOREIGN KEY (organization_id, task_id) REFERENCES public.tasks(organization_id, id) ON DELETE CASCADE;
+
+--
+-- Name: comments comments_author_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.comments
+    ADD CONSTRAINT comments_author_id_fkey FOREIGN KEY (author_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: comments comments_organization_id_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.comments
+    ADD CONSTRAINT comments_organization_id_task_id_fkey FOREIGN KEY (organization_id, task_id) REFERENCES public.tasks(organization_id, id) ON DELETE CASCADE;
+
+--
+-- Name: labels labels_organization_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.labels
+    ADD CONSTRAINT labels_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES public.organizations(id) ON DELETE CASCADE;
+
+--
+-- Name: memberships memberships_organization_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.memberships
+    ADD CONSTRAINT memberships_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES public.organizations(id) ON DELETE CASCADE;
+
+--
+-- Name: memberships memberships_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.memberships
+    ADD CONSTRAINT memberships_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+--
+-- Name: organization_settings organization_settings_organization_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organization_settings
+    ADD CONSTRAINT organization_settings_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES public.organizations(id) ON DELETE CASCADE;
+
+--
+-- Name: project_statuses project_statuses_organization_id_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_statuses
+    ADD CONSTRAINT project_statuses_organization_id_project_id_fkey FOREIGN KEY (organization_id, project_id) REFERENCES public.projects(organization_id, id) ON DELETE CASCADE;
+
+--
+-- Name: projects projects_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.projects
+    ADD CONSTRAINT projects_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: projects projects_organization_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.projects
+    ADD CONSTRAINT projects_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES public.organizations(id) ON DELETE CASCADE;
+
+--
+-- Name: task_labels task_labels_organization_id_label_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.task_labels
+    ADD CONSTRAINT task_labels_organization_id_label_id_fkey FOREIGN KEY (organization_id, label_id) REFERENCES public.labels(organization_id, id) ON DELETE CASCADE;
+
+--
+-- Name: task_labels task_labels_organization_id_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.task_labels
+    ADD CONSTRAINT task_labels_organization_id_task_id_fkey FOREIGN KEY (organization_id, task_id) REFERENCES public.tasks(organization_id, id) ON DELETE CASCADE;
+
+--
+-- Name: tasks tasks_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tasks
+    ADD CONSTRAINT tasks_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: tasks tasks_organization_id_assignee_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tasks
+    ADD CONSTRAINT tasks_organization_id_assignee_id_fkey FOREIGN KEY (organization_id, assignee_id) REFERENCES public.memberships(organization_id, user_id) ON DELETE SET NULL;
+
+--
+-- Name: tasks tasks_organization_id_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tasks
+    ADD CONSTRAINT tasks_organization_id_project_id_fkey FOREIGN KEY (organization_id, project_id) REFERENCES public.projects(organization_id, id) ON DELETE CASCADE;
+
+--
+-- Name: tasks tasks_organization_id_project_id_status_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tasks
+    ADD CONSTRAINT tasks_organization_id_project_id_status_id_fkey FOREIGN KEY (organization_id, project_id, status_id) REFERENCES public.project_statuses(organization_id, project_id, id) ON DELETE RESTRICT;
+
+--
+-- Name: activity_log activity_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY activity_insert ON public.activity_log FOR INSERT WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: activity_log; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.activity_log ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: activity_log activity_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY activity_select ON public.activity_log FOR SELECT USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: comments; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.comments ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: comments comments_tenant; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY comments_tenant ON public.comments USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: labels; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.labels ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: labels labels_tenant; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY labels_tenant ON public.labels USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: memberships; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.memberships ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: memberships memberships_tenant; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY memberships_tenant ON public.memberships USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: organization_settings; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.organization_settings ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: organization_settings organization_settings_tenant; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY organization_settings_tenant ON public.organization_settings USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: organizations; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.organizations ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: organizations organizations_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY organizations_delete ON public.organizations FOR DELETE USING ((id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: organizations organizations_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY organizations_select ON public.organizations FOR SELECT USING ((id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: organizations organizations_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY organizations_update ON public.organizations FOR UPDATE USING ((id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: project_statuses; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.project_statuses ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: project_statuses project_statuses_tenant; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY project_statuses_tenant ON public.project_statuses USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: projects; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.projects ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: projects projects_tenant; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY projects_tenant ON public.projects USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: task_labels; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.task_labels ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: task_labels task_labels_tenant; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY task_labels_tenant ON public.task_labels USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: tasks; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: tasks tasks_tenant; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tasks_tenant ON public.tasks USING ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids))) WITH CHECK ((organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)));
+
+--
+-- Name: users; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: users users_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY users_select ON public.users FOR SELECT USING (((id = app.current_user_id()) OR (EXISTS ( SELECT 1
+   FROM public.memberships m
+  WHERE ((m.user_id = users.id) AND (m.organization_id IN ( SELECT app.current_org_ids() AS current_org_ids)))))));
+
+--
+-- Name: users users_update_self; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY users_update_self ON public.users FOR UPDATE USING ((id = app.current_user_id())) WITH CHECK ((id = app.current_user_id()));
+
+--
+-- Name: SCHEMA app; Type: ACL; Schema: -; Owner: -
+--
+
+GRANT USAGE ON SCHEMA app TO pm_app;
+
+--
+-- Name: SCHEMA public; Type: ACL; Schema: -; Owner: -
+--
+
+GRANT USAGE ON SCHEMA public TO pm_app;
+
+--
+-- Name: FUNCTION create_organization(p_name text, p_slug text); Type: ACL; Schema: app; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app.create_organization(p_name text, p_slug text) FROM PUBLIC;
+GRANT ALL ON FUNCTION app.create_organization(p_name text, p_slug text) TO pm_app;
+
+--
+-- Name: FUNCTION current_org_ids(); Type: ACL; Schema: app; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app.current_org_ids() FROM PUBLIC;
+GRANT ALL ON FUNCTION app.current_org_ids() TO pm_app;
+
+--
+-- Name: FUNCTION current_user_id(); Type: ACL; Schema: app; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app.current_user_id() FROM PUBLIC;
+GRANT ALL ON FUNCTION app.current_user_id() TO pm_app;
+
+--
+-- Name: TABLE activity_log; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.activity_log TO pm_app;
+
+--
+-- Name: TABLE comments; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.comments TO pm_app;
+
+--
+-- Name: TABLE labels; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.labels TO pm_app;
+
+--
+-- Name: TABLE memberships; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.memberships TO pm_app;
+
+--
+-- Name: TABLE organization_settings; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.organization_settings TO pm_app;
+
+--
+-- Name: TABLE organizations; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.organizations TO pm_app;
+
+--
+-- Name: TABLE project_statuses; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_statuses TO pm_app;
+
+--
+-- Name: TABLE projects; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.projects TO pm_app;
+
+--
+-- Name: TABLE schema_migrations; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.schema_migrations TO pm_app;
+
+--
+-- Name: TABLE task_labels; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.task_labels TO pm_app;
+
+--
+-- Name: TABLE tasks; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.tasks TO pm_app;
+
+--
+-- Name: TABLE users; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.users TO pm_app;
+
+--
+-- Name: DEFAULT PRIVILEGES FOR SEQUENCES; Type: DEFAULT ACL; Schema: public; Owner: -
+--
+
+ALTER DEFAULT PRIVILEGES FOR ROLE pm_owner IN SCHEMA public GRANT SELECT,USAGE ON SEQUENCES TO pm_app;
+
+--
+-- Name: DEFAULT PRIVILEGES FOR TABLES; Type: DEFAULT ACL; Schema: public; Owner: -
+--
+
+ALTER DEFAULT PRIVILEGES FOR ROLE pm_owner IN SCHEMA public GRANT SELECT,INSERT,DELETE,UPDATE ON TABLES TO pm_app;
+
+--
+-- PostgreSQL database dump complete
+--

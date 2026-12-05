@@ -3,8 +3,8 @@
 Multi-tenant project management slice: a GraphQL API and a React task board, with the schema
 design, technical documentation and a performance RFC that explain the decisions behind them.
 
-> **Status: Phase 0 of 8.** Monorepo, tooling and CI are in place; the schema, API and board
-> land in Phases 1–5. Commands below are the ones verified at the current phase.
+> **Status: Phase 1 of 8.** Schema, migrations and RLS are in place; the API and board land
+> in Phases 4–5. Commands below are the ones verified at the current phase.
 
 ## Stack
 
@@ -21,11 +21,13 @@ design, technical documentation and a performance RFC that explain the decisions
 cp .env.example .env
 docker compose up -d
 npm install
+npm run db:migrate     # schema + RLS
+npm run db:seed        # 3 orgs, 13 users, 2,400 tasks
 npm run lint && npm run typecheck && npm test
 npm run dev            # API on :4000, web on :5173 (web arrives in Phase 5)
 ```
 
-Migrations and seed data arrive in Phase 1 (`npm run db:migrate`, `npm run db:seed`).
+The sign-in flow arrives in Phase 4; the seed data is what that flow will log in against.
 
 ## Repository map
 

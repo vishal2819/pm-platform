@@ -1,0 +1,326 @@
+# PM Platform — GraphQL schema (Part 1 deliverable).
+#
+# This is the contract the API implements in Phase 4. It is schema-first: the SDL is the
+# source of truth, resolvers are thin, and every mutation authorizes server-side.
+#
+# Conventions:
+#   * IDs are opaque UUIDv7 strings.
+#   * Cursors are opaque, versioned and HMAC-signed; `first` is capped at 100.
+#   * Dates are calendar dates (`YYYY-MM-DD`); timestamps are ISO-8601 instants in UTC.
+#   * Every list of tenant data is scoped to the caller's organization memberships by RLS.
+
+scalar DateTime
+scalar Date
+scalar JSON
+
+# ---------------------------------------------------------------------------
+# Enums
+# ---------------------------------------------------------------------------
+
+enum Role {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+"Stable lifecycle vocabulary; display names are user-editable per project."
+enum StatusCategory {
+  BACKLOG
+  UNSTARTED
+  STARTED
+  COMPLETED
+  CANCELED
+}
+
+enum Priority {
+  NONE
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+# ---------------------------------------------------------------------------
+# Identity and tenancy
+# ---------------------------------------------------------------------------
+
+type User {
+  id: ID!
+  email: String!
+  displayName: String!
+  timezone: String!
+  createdAt: DateTime!
+}
+
+type Organization {
+  id: ID!
+  name: String!
+  slug: String!
+  settings: OrganizationSettings!
+  members: [Membership!]!
+  projects: [Project!]!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type OrganizationSettings {
+  timezone: String!
+  "0 = Sunday … 6 = Saturday."
+  weekStart: Int!
+  "Default board page size; the API still caps `first` at 100."
+  boardPageSize: Int!
+  membersCanInvite: Boolean!
+}
+
+type Membership {
+  organization: Organization!
+  user: User!
+  role: Role!
+  createdAt: DateTime!
+}
+
+# ---------------------------------------------------------------------------
+# Projects, statuses and labels
+# ---------------------------------------------------------------------------
+
+type Project {
+  id: ID!
+  organization: Organization!
+  name: String!
+  key: String!
+  description: String
+  statuses: [ProjectStatus!]!
+  archivedAt: DateTime
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type ProjectStatus {
+  id: ID!
+  name: String!
+  category: StatusCategory!
+  sortOrder: Int!
+}
+
+type Label {
+  id: ID!
+  name: String!
+  color: String!
+}
+
+# ---------------------------------------------------------------------------
+# Tasks
+# ---------------------------------------------------------------------------
+
+type Task {
+  id: ID!
+  project: Project!
+  status: ProjectStatus!
+  title: String!
+  description: String
+  priority: Priority!
+  assignee: User
+  dueDate: Date
+  "Opaque fractional rank; clients treat it as a sort key, not a number."
+  position: String!
+  labels: [Label!]!
+  comments(first: Int = 50, after: String): CommentConnection!
+  activity(first: Int = 50, after: String): ActivityConnection!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type Comment {
+  id: ID!
+  task: Task!
+  author: User
+  body: String!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type ActivityEntry {
+  id: ID!
+  task: Task!
+  actor: User
+  "Machine-readable action, e.g. `task.moved` or `task.updated`."
+  action: String!
+  "Changed field for `task.updated`; null for lifecycle actions."
+  field: String
+  oldValue: JSON
+  newValue: JSON
+  createdAt: DateTime!
+}
+
+type StatusCount {
+  status: ProjectStatus!
+  count: Int!
+}
+
+type PriorityCount {
+  priority: Priority!
+  count: Int!
+}
+
+type AssigneeCount {
+  assignee: User
+  count: Int!
+}
+
+type TaskSummary {
+  total: Int!
+  byStatus: [StatusCount!]!
+  byPriority: [PriorityCount!]!
+  "Includes an `assignee: null` bucket for unassigned tasks."
+  byAssignee: [AssigneeCount!]!
+  overdue: Int!
+}
+
+# ---------------------------------------------------------------------------
+# Connections (keyset pagination)
+# ---------------------------------------------------------------------------
+
+type PageInfo {
+  hasNextPage: Boolean!
+  hasPreviousPage: Boolean!
+  startCursor: String
+  endCursor: String
+}
+
+type TaskEdge {
+  cursor: String!
+  node: Task!
+}
+
+type TaskConnection {
+  edges: [TaskEdge!]!
+  nodes: [Task!]!
+  pageInfo: PageInfo!
+  "Total matching rows, independent of the page size."
+  totalCount: Int!
+}
+
+type CommentEdge {
+  cursor: String!
+  node: Comment!
+}
+
+type CommentConnection {
+  edges: [CommentEdge!]!
+  nodes: [Comment!]!
+  pageInfo: PageInfo!
+}
+
+type ActivityEdge {
+  cursor: String!
+  node: ActivityEntry!
+}
+
+type ActivityConnection {
+  edges: [ActivityEdge!]!
+  nodes: [ActivityEntry!]!
+  pageInfo: PageInfo!
+}
+
+# ---------------------------------------------------------------------------
+# Inputs
+# ---------------------------------------------------------------------------
+
+input TaskFilter {
+  statusIds: [ID!]
+  assigneeIds: [ID!]
+  "True selects unassigned tasks; combine with assigneeIds only deliberately."
+  unassignedOnly: Boolean
+  priorities: [Priority!]
+  dueBefore: Date
+  dueAfter: Date
+  "Evaluated in the organization timezone."
+  overdue: Boolean
+  "Case-insensitive title search."
+  search: String
+}
+
+input CreateTaskInput {
+  projectId: ID!
+  statusId: ID!
+  title: String!
+  description: String
+  priority: Priority = NONE
+  assigneeId: ID
+  dueDate: Date
+  "Optional sibling id to insert after; omit to append to the column."
+  afterTaskId: ID
+}
+
+input UpdateTaskInput {
+  title: String
+  description: String
+  priority: Priority
+  assigneeId: ID
+  dueDate: Date
+}
+
+input CreateCommentInput {
+  taskId: ID!
+  body: String!
+}
+
+# ---------------------------------------------------------------------------
+# Queries
+# ---------------------------------------------------------------------------
+
+type Query {
+  "The authenticated user."
+  me: User!
+
+  "Every organization the caller belongs to."
+  organizations: [Organization!]!
+
+  "Null when the caller is not a member (never FORBIDDEN — see ADR 0004)."
+  organization(id: ID!): Organization
+
+  project(id: ID!): Project
+  task(id: ID!): Task
+
+  tasks(projectId: ID!, filter: TaskFilter, first: Int = 50, after: String): TaskConnection!
+
+  taskSummary(projectId: ID!, filter: TaskFilter): TaskSummary!
+}
+
+# ---------------------------------------------------------------------------
+# Mutations
+# ---------------------------------------------------------------------------
+
+type Mutation {
+  "Creates the organization and the caller's owner membership atomically."
+  createOrganization(name: String!, slug: String!): Organization!
+
+  inviteMember(organizationId: ID!, email: String!, role: Role!): Membership!
+  updateMemberRole(organizationId: ID!, userId: ID!, role: Role!): Membership!
+  removeMember(organizationId: ID!, userId: ID!): Boolean!
+
+  updateOrganizationSettings(
+    organizationId: ID!
+    timezone: String
+    weekStart: Int
+    boardPageSize: Int
+    membersCanInvite: Boolean
+  ): OrganizationSettings!
+
+  createProject(organizationId: ID!, name: String!, key: String!, description: String): Project!
+  archiveProject(projectId: ID!, archived: Boolean! = true): Project!
+
+  createStatus(projectId: ID!, name: String!, category: StatusCategory!): ProjectStatus!
+
+  createTask(input: CreateTaskInput!): Task!
+  updateTask(taskId: ID!, input: UpdateTaskInput!): Task!
+  "Moves a task to a status and/or rank in one row write; writes one activity row."
+  moveTask(taskId: ID!, statusId: ID!, afterTaskId: ID): Task!
+  deleteTask(taskId: ID!): Boolean!
+
+  addComment(input: CreateCommentInput!): Comment!
+  deleteComment(commentId: ID!): Boolean!
+
+  setTaskLabels(taskId: ID!, labelIds: [ID!]!): Task!
+}
