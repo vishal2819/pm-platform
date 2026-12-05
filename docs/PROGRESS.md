@@ -12,7 +12,8 @@
 | 4     | Part 2.1 API resolvers           | **Done** (Tasks 1–9)   |
 | 5     | Part 2.2 Web board               | **Done** (code + docs) |
 | 6     | Benchmarks                       | **Done**               |
-| 7–8   | See `docs/PLAN.md`               | Not started            |
+| 7     | Part 3 RFC                       | **Done**               |
+| 8     | Packaging + audit                | Not started            |
 
 ---
 
@@ -799,3 +800,70 @@ was removed; `board-page-2` and the full traversal now use the response `endCurs
 - `pg` emits one deprecation warning per process when DataLoader batches share a request client
   (`client.query()` while executing). Correct today because `pg` queues; it will be an error in
   pg 9. Pre-existing, not caused by the harness.
+
+---
+
+## Phase 7 — Part 3 RFC
+
+### Status
+
+**Done.** Deliverable: [`part3/RFC-task-board-performance.md`](../part3/RFC-task-board-performance.md)
+(1,574 words of prose by `scripts/wordcount.mjs`, 2,049 including tables and headings; the
+assignment asks for 2–3 pages, and 1,300–1,800 prose is the internal target). Docs only — no product,
+dependency or benchmark change in this phase.
+
+### Headline recommendation
+
+Keep the implemented shape: **server-side per-column keyset pagination + server filters + one
+`taskSummary` aggregate + optimistic `moveTask`**, flagged per organization. Reject full fetch with
+client virtualization (fixes paint, not transfer) and defer the materialised realtime read model
+until concurrent editing, not payload, is the dominant complaint. B scores 4.25 against C's 3.60.
+
+### What the RFC contains
+
+1. Problem framing that separates REPORTED (brief's 6–8 s / 500+ orgs), MEASURED (Phase 6 numbers
+   with the artifact named) and PROPOSED budgets — the localhost measurements are never presented
+   as production SLOs. Page-level ratios (19×/42×/21×) are kept distinct from the real first paint
+   (≈8× payload, ≈4× statements for five columns).
+2. Three options (A virtualize a full fetch, B the implemented pagination shape, C materialised
+   realtime read model) plus an A+B hybrid (paginate and virtualize, gzip/ETag) discussed in prose;
+   seven weighted criteria; scores 2.50 / 4.25 / 3.60.
+3. Implementation plan grounded in this repo: `tasks` / `taskSummary` / `moveTask` contract, v2
+   HMAC cursors (96-bit signature) with a signed sort mode and page cap 100, sort-mode→index table
+   with the two indexes that are actually missing, Apollo cache key + cursor merge (and the
+   synthetic-`optimistic:` cursor duplicate defect), optimistic move with `expectedVersion` and
+   rollback, RLS + role matrix, and a five-step adoption order.
+4. Targets table: first-page p95, filter-change p95, 50-task payload, summary p95/bytes, load-more,
+   DnD optimistic and commit, statements per page, board-interactive — each with the measurement
+   method and the MEASURED reference (or an explicit "not measured" gap).
+5. Rollout: settings-column flag, ship order (flag → client `INVALID_INPUT` reset → server),
+   the legacy dual path a migrating team must build, largest-project cohort before the
+   1% → 10% → 100% canary, guardrails/rollback against the pre-rollout baseline, telemetry,
+   indexes plus one additive settings column, comms.
+6. Risks: rank stability under concurrent moves, cursor invalidation, summary staleness,
+   per-column fan-out, the measured pool plateau (169.49 req/s at c=10, p95 66.43 ms), single-machine
+   scope (A9), multi-tab.
+7. Appendix: method and scope of the numbers, linked to
+   [`benchmarks/phase6-results.md`](benchmarks/phase6-results.md).
+
+### Gates (run 2026-12-06, this machine, docs-only change)
+
+| Gate         | Command                                   | Result (actual final line)                                |
+| ------------ | ----------------------------------------- | --------------------------------------------------------- |
+| Lint         | `npm run lint`                            | exit 0 — `eslint . --max-warnings 0` reported nothing     |
+| Format       | `npm run format:check`                    | exit 0 — `All matched files use Prettier code style!`     |
+| Typecheck    | `npm run typecheck`                       | exit 0 — api + web `tsc --noEmit`, no errors              |
+| Tests        | `npm test`                                | exit 0 — API 22 files / 228 tests; web 5 files / 17 tests |
+| Build        | `npm run build`                           | exit 0 — `✓ built in 447ms` (api tsc + web 907.94 kB)     |
+| Schema drift | `npm run schema:check`                    | exit 0 — `part1/schema.sql matches the migrations.`       |
+| Prod audit   | `npm audit --omit=dev --audit-level=high` | exit 0 — `found 0 vulnerabilities`                        |
+
+### Open risks
+
+- The RFC's targets are PROPOSED; none has production data behind it. The staging probe and RUM
+  instrumentation it describes do not exist yet.
+- DnD optimistic-feedback and commit budgets are explicitly unmeasured (Phase 6 excludes browser
+  render and the mutation path).
+- The two indexes the RFC names (`(project_id, created_at, id)` and `(project_id, due_date, id)`)
+  are not created; only `position` is index-backed today.
+- Phase 8 must re-check the RFC's links and word count after any packaging edits.

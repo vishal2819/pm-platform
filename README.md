@@ -3,9 +3,8 @@
 Multi-tenant project management slice: a GraphQL API and a React task board, with the schema
 design, technical documentation and a performance RFC that explain the decisions behind them.
 
-> **Status: Phases 0–6 done; Phases 7–8 next.** Schema + RLS, GraphQL API, React board and
-> the benchmark harness are in place. The performance RFC (Phase 7) and final packaging
-> (Phase 8) remain.
+> **Status: Phases 0–7 done; Phase 8 next.** Schema + RLS, GraphQL API, React board, the
+> benchmark harness and the performance RFC are in place. Final packaging (Phase 8) remains.
 
 ## Stack
 
@@ -55,6 +54,12 @@ npm run bench -- --quick --concurrency 1,10,25   # quick repeatability + concurr
 Status, method, MEASURED results and interpretation:
 [`docs/benchmarks/phase6-results.md`](docs/benchmarks/phase6-results.md). Raw JSON/Markdown
 artifacts live in `docs/benchmarks/results/`.
+
+## Part 3 — performance RFC
+
+[`part3/RFC-task-board-performance.md`](part3/RFC-task-board-performance.md) proposes how the board
+stays fast at 2,000+ tasks: options evaluated against a decision matrix, the recommended shape with
+an implementation plan, PROPOSED budgets tied to the Phase 6 MEASURED numbers, rollout and risks.
 
 ## Tests
 
