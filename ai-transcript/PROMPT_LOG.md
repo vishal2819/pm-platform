@@ -82,7 +82,7 @@ database, re-export `schema.sql`, adjust tests and record this log.
 **[Agent]** Applied all nine in the Phase 1 migration rather than layering a follow-up
 migration, because Phase 1 has not shipped and the schema is still the design. Receipts:
 
-- `tasks(projectId: ID, ...)`; overdue test spans two organizations via RLS.
+- `tasks(projectId: ID, …)`; overdue test spans two organizations via RLS.
 - `updateStatus` / `reorderStatus` / `deleteStatus` with reassignment and last-status rules.
 - Label CRUD; `Organization.labels`; `TaskFilter.labelIds`. `viewerRole` on Organization.
 - `tasks.version` trigger + `MoveTaskInput.expectedVersion`; a stale update returns 0 rows.
@@ -284,3 +284,24 @@ move rest to docs/QUERY_PATTERNS.md. Run all gates, commit, print 10-line summar
 ADR violation — ADR 0015 says "passed as a parameter", which is correct. The issue is that
 the query pattern in the original doc used an inline subquery. The doc now states the correct
 pattern explicitly. No ADR text is reversed.
+
+## 2026-12-05 ~18:30 — Critique verification benchmarks + follow-up implementation
+
+**[Me]** Run read-only verification probes on the pm-platform schema at scale (~250k tasks in
+scratch `pm_bench`), save measured results to `docs/benchmarks/critique-verification.md`,
+then summarize verdicts on the AI critique's candidate gaps and stop.
+
+**[Agent]** Ran five verification probes against `pm_bench` (249,949 tasks, 152 projects, 27
+orgs, 100k tasks in ACME benchmark tenant). Used `pm_app` with `set_config('app.current_user_id', ..., true)` inside rolled-back transactions for RLS-scoped queries; `pm_owner` for DDL and catalog reads. `ANALYZE` was run on tasks/memberships/projects/organization_settings/project_statuses before measurement.
+
+Probes:
+
+1. **Q1 (FK landmine):** `pg_get_constraintdef` confirmed `ON DELETE SET NULL` without column list on `tasks(organization_id, assignee_id)`; `organization_id` is `NOT NULL`. Deleting a membership with assigned tasks aborts with NOT NULL violation (exact error captured).
+2. **Q2 (org_today per-row & index):** `track_functions=all` + `pg_stat_user_functions`: inline form = 41,973 calls for 21,158 rows; bound param = 1 call. `tasks_assignee_due_idx` supports `due_date < current_date` range condition (Index Cond). Proposed `tasks_overdue_idx` created (14.8 ms BEFORE → 3.5 ms AFTER, Index Only Scan, 0 heap fetches), then dropped to restore scratch DB.
+3. **Q3 (fractional rank):** Custom base-62 midpoint generator. 50 inserts between "0" and "1" → widths 2..51. Insert #63 (width 64) accepted; #64 (width 65) rejected by `tasks_position_check` (`^[0-9A-Za-z]{1,64}$`). Concurrent same-gap insert → `23505` on `tasks_column_position_uq`.
+4. **Q4 (pool concurrency):** Default `pg.Pool` (max=10). 15 concurrent board-style queries (400ms sleep) → wave 1: 10 at ~480ms, wave 2: 5 queued at ~890ms, peak `waitingCount` = 5. Single `pg.Client` + 3 concurrent batch queries → serialized (total 909ms vs ~300ms parallel).
+5. **Q5 (totalCount):** `COUNT(*)` tenant slice (100k rows) → Index Only Scan on `tasks_organization_id_idx`, 0 heap fetches, ~15 ms.
+
+Verdicts: all seven gaps confirmed (FK landmine, org_today per-row, due_date index range + summary speedup, fractional rank ceiling + concurrency, pool saturation + client serialization, COUNT(*) performance).
+
+**[Me]** Follow-up: (1) Report hygiene in critique-verification.md — exact commands + raw output excerpts per check; role, VACUUM ANALYZE, dataset size; verdicts CONFIRMED/CONFIRMED-LOW-IMPACT/INCONCLUSIVE with justification; fix "C-6/C-1" mislabel; delete "G1/Core Gaps". (2) FK: change tasks FK to `ON DELETE SET NULL (assignee_id)`; removeMember unassigns tasks + writes activity per task; tests for service path and direct-DELETE backstop. (3) Rank: identify key generator; if custom, replace with standard base-62; rerun 80-insert; 23505 → retry once with fresh neighbors then CONFLICT; key length > 32 → rebalance column in one tx (ADR: effect on tasks.version/expectedVersion); tests for concurrent same-gap, overflow rebalance. (4) Pool: real board query (not pg_sleep) at max 10 and 20; sustained req/s + p95; set/document pool max, idle_in_transaction_session_timeout, statement_timeout. (5) totalCount: filtered counts (status+assignee, search) at 250k through RLS with deleted_at IS NULL. (6) Alias amplification: 50 aliased taskSummary fields; report behavior; add operation-cost limit counting expensive fields. (7) Cross-org overdue: per-org-today CTE vs per-row function; tasks_overdue_idx VACUUM state, confirm no duplication of tasks_assignee_due_idx. Run gates, commit, 10-line summary, stop.

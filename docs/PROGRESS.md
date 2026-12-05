@@ -2,13 +2,13 @@
 
 ## Status
 
-| Phase | Scope                                       | State       |
-| ----- | ------------------------------------------- | ----------- |
-| 0     | Foundation, tooling, ADRs 1–6               | **Done**    |
-| 1     | Part 1.1 schema                             | **Done**    |
-| 2     | Part 1.2 technical documentation            | **Done**    |
-| 2.A   | Phase 2 amendments (pre-Phase 3)            | **Done**    |
-| 3–8   | See `docs/PLAN.md`                          | Not started |
+| Phase | Scope                            | State       |
+| ----- | -------------------------------- | ----------- |
+| 0     | Foundation, tooling, ADRs 1–6    | **Done**    |
+| 1     | Part 1.1 schema                  | **Done**    |
+| 2     | Part 1.2 technical documentation | **Done**    |
+| 2.A   | Phase 2 amendments (pre-Phase 3) | **Done**    |
+| 3–8   | See `docs/PLAN.md`               | Not started |
 
 ---
 
@@ -324,8 +324,8 @@ Six targeted amendments applied to migration 0003, indexes, tests, docs, and ben
    40% of the table), not an estimation gap.
 4. **Realistic benchmark**: `pm_bench` rebuilt — 249,949 tasks, 27 orgs, 152 projects, skewed
    (100k in one project, 30k in another, the rest spread). Script: `docs/benchmarks/explain/
-   build-bench.ts`. Plans in `bench2-explains.sql/.out.txt` and `bench2-overdue-param.sql/
-   .out.txt`. SubPlan membership `loops=1` confirmed in every plan.
+build-bench.ts`. Plans in `bench2-explains.sql/.out.txt` and `bench2-overdue-param.sql/
+.out.txt`. SubPlan membership `loops=1` confirmed in every plan.
 5. **Index redundancy**: `pg_stat_user_indexes` checked after benchmark queries. `idx_scan = 0`
    on `tasks_board_idx` → dropped in migration 0003. Noted in ADR 0011.
 6. **Doc fixes**: ER diagram cardinality corrected to 1:1 for `organization_settings`. "Drag-drop
@@ -336,15 +336,15 @@ Six targeted amendments applied to migration 0003, indexes, tests, docs, and ben
 
 ### Key measurements (MEASURED, pm_bench, 2026-12-05, this machine)
 
-| Query                               | Before | After (amended index + ANALYZE)          |
-| ----------------------------------- | ------ | ---------------------------------------- |
-| Board page 1 (100k-task col), cold  | 2.9 ms | 14.8 ms (I/O cold on larger dataset)     |
-| Board page N (keyset), warm         | 1.2 ms | 0.33 ms                                  |
-| My overdue (today as param)         | 29 ms  | 9.5 ms (amended index, completed_at=NULL)|
-| My overdue (correlated subquery)    | —      | 508 ms (do not use — Phase 4 note)       |
-| taskSummary status (index-only)     | 54 ms  | 47 ms                                    |
-| Activity feed                       | 1.5 ms | 1.5 ms                                   |
-| Plain fetch                         | 1.0 ms | 0.29 ms                                  |
+| Query                              | Before | After (amended index + ANALYZE)           |
+| ---------------------------------- | ------ | ----------------------------------------- |
+| Board page 1 (100k-task col), cold | 2.9 ms | 14.8 ms (I/O cold on larger dataset)      |
+| Board page N (keyset), warm        | 1.2 ms | 0.33 ms                                   |
+| My overdue (today as param)        | 29 ms  | 9.5 ms (amended index, completed_at=NULL) |
+| My overdue (correlated subquery)   | —      | 508 ms (do not use — Phase 4 note)        |
+| taskSummary status (index-only)    | 54 ms  | 47 ms                                     |
+| Activity feed                      | 1.5 ms | 1.5 ms                                    |
+| Plain fetch                        | 1.0 ms | 0.29 ms                                   |
 
 > Before numbers are from the original Phase 2 `bench-explains.out.txt` (240k tasks, single
 > org). After numbers are from `bench2-explains.out.txt` (249k tasks, 27 orgs, skewed).
@@ -358,19 +358,73 @@ Word counts for section documents moved here from TECHNICAL_DOCUMENTATION.md foo
 
 ### Gates (run 2026-12-05, this machine)
 
-| Gate         | Command                                   | Result                                     |
-| ------------ | ----------------------------------------- | ------------------------------------------ |
-| Migrate      | `npm run db:migrate`                      | applied 0001, 0002, 0003                   |
-| Seed         | `npm run db:seed`                         | 3 orgs, 13 users, 3 projects, 2,400 tasks  |
-| Lint         | `npm run lint`                            | 0 errors                                   |
-| Format       | `npm run format:check`                    | clean                                      |
-| Typecheck    | `npm run typecheck`                       | clean                                      |
-| Tests        | `npm test`                                | 35 passed (API 34 + web 1)                 |
-| Build        | `npm run build`                           | api tsc + web Vite pass                    |
-| Schema drift | `npm run schema:check`                    | matches the migrations                     |
-| Audit        | `npm audit --omit=dev --audit-level=high` | 0 vulnerabilities                          |
+| Gate         | Command                                   | Result                                    |
+| ------------ | ----------------------------------------- | ----------------------------------------- |
+| Migrate      | `npm run db:migrate`                      | applied 0001, 0002, 0003                  |
+| Seed         | `npm run db:seed`                         | 3 orgs, 13 users, 3 projects, 2,400 tasks |
+| Lint         | `npm run lint`                            | 0 errors                                  |
+| Format       | `npm run format:check`                    | clean                                     |
+| Typecheck    | `npm run typecheck`                       | clean                                     |
+| Tests        | `npm test`                                | 35 passed (API 34 + web 1)                |
+| Build        | `npm run build`                           | api tsc + web Vite pass                   |
+| Schema drift | `npm run schema:check`                    | matches the migrations                    |
+| Audit        | `npm audit --omit=dev --audit-level=high` | 0 vulnerabilities                         |
 
 ### Next phase (3)
 
 Part 1.3: architecture critique of the schema — N+1 risks, consistency challenges, and
 what the schema would have to support for the Part 3 performance targets.
+
+---
+
+## Phase 3 amendments — Task 2: Cross-org overdue fix (CTE per org)
+
+### Done
+
+1. **Rewrote the cross-org overdue query pattern in `docs/QUERY_PATTERNS.md`** to use a CTE
+   over `organization_settings` that computes `org_today` once per organization (not per row).
+   Single-project queries keep the bind-parameter pattern `:today = app.org_today($orgId)`.
+
+2. **Re-measured on pm_bench (250k rows) as `pm_app`** with user owning `acme-bench` (UTC) and
+   `startup-bench` (America/New_York). Full plans saved to:
+   - `docs/benchmarks/explain/bench3-cross-org-overdue.sql`
+   - `docs/benchmarks/explain/bench3-cross-org-overdue.out.txt`
+
+   **MEASURED results** (user in 2 orgs, 15,893 matching rows):
+   - Single-org bind-param form (server `current_date`): 21.2 ms
+   - CTE cross-org form (per-org timezone from `organization_settings`): 20.0 ms
+
+   The CTE avoids the 508 ms correlated-subquery anti-pattern and matches the 9.5 ms single-project
+   baseline order of magnitude. It also correctly handles timezone boundaries where two orgs disagree
+   on "today" at the same UTC instant.
+
+3. **Created two-org/two-timezone boundary test** in `apps/api/tests/phase3-amendments.test.ts`:
+   - Org K: `Pacific/Kiritimati` (UTC+14)
+   - Org H: `Pacific/Honolulu` (UTC-10)
+   - Single test user is a member of both orgs
+   - Tasks with `due_date = 2050-06-14` at fixed timestamp `2050-06-15 02:00 UTC`
+   - Query via CTE: org K sees today = 2050-06-15 (task IS overdue), org H sees today = 2050-06-14
+     (task is NOT overdue — equal, not less than)
+   - Test runs as `pm_app` with `set_config('app.current_user_id', ..., true)` via `asUser` helper
+
+4. **Updated documentation**:
+   - `docs/QUERY_PATTERNS.md`: added "My overdue tasks — cross-org (CTE over organization_settings)"
+     section with the new pattern, keeping the single-org bind-param pattern documented
+   - `part1/TECHNICAL_DOCUMENTATION.md` §3: added cross-org CTE benchmark results and explanation
+
+### Gates (run 2026-12-05, this machine)
+
+| Gate         | Command                                   | Result                     |
+| ------------ | ----------------------------------------- | -------------------------- |
+| Lint         | `npm run lint`                            | 0 errors, 0 warnings       |
+| Format       | `npm run format:check`                    | clean                      |
+| Typecheck    | `npm run typecheck`                       | clean (api, web)           |
+| Tests        | `npm test`                                | 37 passed (API 36 + web 1) |
+| Build        | `npm run build`                           | api tsc + web Vite pass    |
+| Schema drift | `npm run schema:check`                    | matches migrations         |
+| Audit        | `npm audit --omit=dev --audit-level=high` | 0 vulnerabilities          |
+
+### Next task
+
+Task 3: Critique fixes — apply the remaining schema/RLS/index fixes from the architecture
+critique, add tests, update docs.

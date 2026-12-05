@@ -1,0 +1,53 @@
+BEGIN
+              set_config              
+--------------------------------------
+ 01a245f1-e318-7f26-8f87-98d0906f3e26
+(1 row)
+
+                                                                                      QUERY PLAN                                                                                      
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=324.57..324.58 rows=1 width=8) (actual time=3.536..3.537 rows=1.00 loops=1)
+   Buffers: shared hit=129
+   ->  Index Only Scan using tasks_overdue_idx on tasks  (cost=0.76..317.66 rows=2765 width=0) (actual time=0.917..2.801 rows=21158.00 loops=1)
+         Index Cond: ((organization_id = '01a245f1-e30f-7fa8-801c-443ce8f5eb01'::uuid) AND (project_id = '01a245f1-e31e-7ed6-aa14-8fb3629b1f64'::uuid) AND (due_date < CURRENT_DATE))
+         Filter: (ANY (organization_id = (hashed SubPlan 1).col1))
+         Heap Fetches: 0
+         Index Searches: 1
+         Buffers: shared hit=129
+         SubPlan 1
+           ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=0.855..0.876 rows=1.00 loops=1)
+                 Buffers: shared hit=106
+                 ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.001 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=239
+ Planning Time: 1.625 ms
+ Execution Time: 3.645 ms
+(16 rows)
+
+ROLLBACK
+BEGIN
+              set_config              
+--------------------------------------
+ 01a245f1-e318-7f26-8f87-98d0906f3e26
+(1 row)
+
+                                                                                      QUERY PLAN                                                                                      
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=10.03..10.04 rows=1 width=8) (actual time=0.021..0.021 rows=1.00 loops=1)
+   Buffers: shared hit=3
+   ->  Index Only Scan using tasks_overdue_idx on tasks  (cost=0.76..9.99 rows=16 width=0) (actual time=0.019..0.020 rows=0.00 loops=1)
+         Index Cond: ((organization_id = '01a245f1-e30f-7fa8-801c-443ce8f5eb01'::uuid) AND (project_id = '01a245f3-0000-0000-0000-000000000001'::uuid) AND (due_date < CURRENT_DATE))
+         Filter: (ANY (organization_id = (hashed SubPlan 1).col1))
+         Heap Fetches: 0
+         Index Searches: 1
+         Buffers: shared hit=3
+         SubPlan 1
+           ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (never executed)
+                 ->  Result  (cost=0.00..0.01 rows=1 width=0) (never executed)
+ Planning:
+   Buffers: shared hit=1
+ Planning Time: 0.093 ms
+ Execution Time: 0.079 ms
+(15 rows)
+
+ROLLBACK

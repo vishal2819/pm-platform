@@ -1,0 +1,90 @@
+-- Benchmark measurement for Task 1: Overdue aggregate BEFORE tasks_overdue_idx creation
+-- Run as pm_app inside BEGIN; SELECT set_config('app.current_user_id', <owner-uuid>, true); ... ROLLBACK;
+
+-- ============================================================================
+-- PROJECT 1: 100k tasks (01a245f1-e31e-7ed6-aa14-8fb3629b1f64)
+-- Organization: 01a245f1-e30f-7fa8-801c-443ce8f5eb01 (acme-bench)
+-- Owner: 01a245f1-e318-7f26-8f87-98d0906f3e26
+-- ============================================================================
+
+-- 100k project - OVERDUE aggregate (BEFORE index)
+BEGIN;
+SELECT set_config('app.current_user_id', '01a245f1-e318-7f26-8f87-98d0906f3e26', true);
+EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT)
+SELECT COUNT(*) 
+FROM tasks 
+WHERE organization_id = '01a245f1-e30f-7fa8-801c-443ce8f5eb01'::uuid
+  AND project_id = '01a245f1-e31e-7ed6-aa14-8fb3629b1f64'::uuid
+  AND deleted_at IS NULL
+  AND completed_at IS NULL
+  AND due_date IS NOT NULL
+  AND due_date < CURRENT_DATE;
+ROLLBACK;
+
+                                                                                    QUERY PLAN                                                                                     
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=8227.50..8227.51 rows=1 width=8) (actual time=16.220..16.222 rows=1.00 loops=1)
+   Buffers: shared hit=3164
+   ->  Bitmap Heap Scan on tasks  (cost=2203.03..8220.59 rows=2765 width=0) (actual time=2.791..15.418 rows=21158.00 loops=1)
+         Recheck Cond: ((organization_id = '01a245f1-e30f-7fa8-801c-443ce8f5eb01'::uuid) AND (project_id = '01a245f1-e31e-7ed6-aa14-8fb3629b1f64'::uuid) AND (deleted_at IS NULL))
+         Filter: ((completed_at IS NULL) AND (due_date IS NOT NULL) AND (ANY (organization_id = (hashed SubPlan 1).col1)) AND (due_date < CURRENT_DATE))
+         Rows Removed by Filter: 78842
+         Heap Blocks: exact=2072
+         Buffers: shared hit=3164
+         ->  Bitmap Index Scan on tasks_summary_idx  (cost=0.00..2202.00 rows=40158 width=0) (actual time=2.512..2.513 rows=100000.00 loops=1)
+               Index Cond: ((organization_id = '01a245f1-e30f-7fa8-801c-443ce8f5eb01'::uuid) AND (project_id = '01a245f1-e31e-7ed6-aa14-8fb3629b1f64'::uuid))
+               Index Searches: 1
+               Buffers: shared hit=1089
+         SubPlan 1
+           ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=0.055..0.069 rows=1.00 loops=1)
+                 Buffers: shared hit=3
+                 ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.001 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=9
+ Planning Time: 0.340 ms
+ Execution Time: 16.316 ms
+(20 rows)
+
+ROLLBACK
+
+-- ============================================================================
+-- PROJECT 2: ~600 tasks (01a245f3-0000-0000-0000-000000000001)
+-- Organization: 01a245f1-e30f-7fa8-801c-443ce8f5eb01 (acme-bench)
+-- Owner: 01a245f1-e318-7f26-8f87-98d0906f3e26
+-- ============================================================================
+
+-- 600 project - OVERDUE aggregate (BEFORE index)
+BEGIN;
+SELECT set_config('app.current_user_id', '01a245f1-e318-7f26-8f87-98d0906f3e26', true);
+EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT)
+SELECT COUNT(*) 
+FROM tasks 
+WHERE organization_id = '01a245f1-e30f-7fa8-801c-443ce8f5eb01'::uuid
+  AND project_id = '01a245f3-0000-0000-0000-000000000001'::uuid
+  AND deleted_at IS NULL
+  AND completed_at IS NULL
+  AND due_date IS NOT NULL
+  AND due_date < CURRENT_DATE;
+ROLLBACK;
+
+                                                                       QUERY PLAN                                                                        
+---------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=424.14..424.15 rows=1 width=8) (actual time=0.144..0.145 rows=1.00 loops=1)
+   Buffers: shared hit=28
+   ->  Index Scan using tasks_summary_idx on tasks  (cost=0.76..424.10 rows=16 width=0) (actual time=0.143..0.143 rows=0.00 loops=1)
+         Index Cond: ((organization_id = '01a245f1-e30f-7fa8-801c-443ce8f5eb01'::uuid) AND (project_id = '01a245f3-0000-0000-0000-000000000001'::uuid))
+         Filter: ((completed_at IS NULL) AND (due_date IS NOT NULL) AND (ANY (organization_id = (hashed SubPlan 1).col1)) AND (due_date < CURRENT_DATE))
+         Rows Removed by Filter: 600
+         Index Searches: 1
+         Buffers: shared hit=28
+         SubPlan 1
+           ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=0.040..0.049 rows=1.00 loops=1)
+                 Buffers: shared hit=3
+                 ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.000 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=1
+ Planning Time: 0.087 ms
+ Execution Time: 0.213 ms
+(16 rows)
+
+ROLLBACK

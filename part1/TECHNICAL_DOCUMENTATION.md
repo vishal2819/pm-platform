@@ -118,10 +118,10 @@ summary 0.3–1.7 ms each as index-only scans with zero heap fetches; plain fetc
 
 Bench `pm_bench` (249,949 tasks, 27 orgs, 152 projects, skewed — 100k in one project,
 30k in another, the rest spread across 150 smaller projects): board page 1 cold 14.8 ms /
-warm 0.33 ms (100k-task column); overdue 9.5 ms for top-100 over 15,893 matches (with
-`:today` as a bind parameter; correlated subquery form is 508 ms — a known Phase 4
-concern); summary aggregates are index-only at 23–47 ms (100k project); activity feed
-1.5 ms; plain fetch 0.29 ms.
+warm 0.33 ms (100k-task column); overdue single-org bind-param 9.5 ms for top-100 over
+15,893 matches; cross-org CTE form 20.0 ms for same rows across 2 orgs (per-org timezone);
+summary aggregates are index-only at 23–47 ms (100k project); activity feed 1.5 ms;
+plain fetch 0.29 ms.
 
 The overdue count in `taskSummary` does a Seq Scan at 100k scale (47 ms): with one
 project holding 40% of the table, a single sequential pass is cheaper than 100k
@@ -131,6 +131,18 @@ multi-tenant shape.
 
 **SubPlan membership**: `app.current_org_ids()` runs as a hashed SubPlan with `loops=1`
 in every plan — once per statement, never per row. This confirms assumption A3 and ADR 0004. No plan contradicts either.
+
+**Cross-org overdue with timezone-aware CTE** (Phase 3 amendment): the CTE pattern
+computes `org_today` once per organization from `organization_settings.timezone`, joined
+to the task scan. On pm_bench (user in 2 orgs, 15,893 matching rows):
+
+- Single-org bind-param (server `current_date`): 21.2 ms
+- CTE cross-org (per-org timezone): 20.0 ms
+
+The CTE avoids the 508 ms correlated-subquery anti-pattern and correctly handles timezone
+boundaries where two orgs (e.g., UTC+14 and UTC-10) disagree on the calendar date at
+server `now()`. See `docs/benchmarks/explain/bench3-cross-org-overdue.out.txt` for full
+plans.
 
 ## 4. Multi-tenancy isolation
 

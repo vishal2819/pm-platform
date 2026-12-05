@@ -1,0 +1,84 @@
+BEGIN
+              set_config              
+--------------------------------------
+ 01a2463c-6476-7872-a178-3057ad45ad21
+(1 row)
+
+                                                                                    QUERY PLAN                                                                                    
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=8314.96..8315.21 rows=100 width=62) (actual time=21.121..21.132 rows=100.00 loops=1)
+   Buffers: shared hit=2226
+   ->  Sort  (cost=8314.96..8327.83 rows=5147 width=62) (actual time=21.119..21.124 rows=100.00 loops=1)
+         Sort Key: t.due_date, t.id
+         Sort Method: top-N heapsort  Memory: 46kB
+         Buffers: shared hit=2226
+         ->  Bitmap Heap Scan on tasks t  (cost=242.87..8118.25 rows=5147 width=62) (actual time=3.433..18.483 rows=15893.00 loops=1)
+               Recheck Cond: ((assignee_id = app.current_user_id()) AND (due_date IS NOT NULL) AND (due_date < CURRENT_DATE) AND (deleted_at IS NULL) AND (completed_at IS NULL))
+               Filter: (ANY (organization_id = (hashed SubPlan 1).col1))
+               Heap Blocks: exact=2071
+               Buffers: shared hit=2220
+               ->  Bitmap Index Scan on tasks_assignee_due_idx  (cost=0.00..241.24 rows=10294 width=0) (actual time=1.514..1.515 rows=15893.00 loops=1)
+                     Index Cond: ((assignee_id = app.current_user_id()) AND (due_date IS NOT NULL) AND (due_date < CURRENT_DATE))
+                     Index Searches: 25
+                     Buffers: shared hit=80
+               SubPlan 1
+                 ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=1.479..1.500 rows=2.00 loops=1)
+                       Buffers: shared hit=69
+                       ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.001..0.001 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=277
+ Planning Time: 1.961 ms
+ Execution Time: 21.244 ms
+(23 rows)
+
+ROLLBACK
+
+BEGIN
+              set_config              
+--------------------------------------
+ 01a2463c-6476-7872-a178-3057ad45ad21
+(1 row)
+
+                                                                            QUERY PLAN                                                                            
+------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=500.65..500.73 rows=32 width=62) (actual time=19.777..19.787 rows=100.00 loops=1)
+   Buffers: shared hit=30338
+   ->  Sort  (cost=500.65..500.73 rows=32 width=62) (actual time=19.775..19.781 rows=100.00 loops=1)
+         Sort Key: t.due_date, t.id
+         Sort Method: top-N heapsort  Memory: 38kB
+         Buffers: shared hit=30338
+         ->  Nested Loop  (cost=1.70..499.85 rows=32 width=62) (actual time=0.662..17.679 rows=15893.00 loops=1)
+               Buffers: shared hit=30332
+               ->  Hash Semi Join  (cost=0.81..22.20 rows=5 width=64) (actual time=0.594..0.603 rows=2.00 loops=1)
+                     Hash Cond: (os.organization_id = current_org_ids.current_org_ids)
+                     Buffers: shared hit=73
+                     ->  Seq Scan on organization_settings os  (cost=0.34..20.59 rows=410 width=48) (actual time=0.529..0.534 rows=2.00 loops=1)
+                           Filter: (ANY (organization_id = (hashed SubPlan 2).col1))
+                           Rows Removed by Filter: 25
+                           Buffers: shared hit=70
+                           SubPlan 2
+                             ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=0.485..0.503 rows=2.00 loops=1)
+                                   Buffers: shared hit=69
+                                   ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.001 rows=1.00 loops=1)
+                     ->  Hash  (cost=0.35..0.35 rows=10 width=16) (actual time=0.056..0.056 rows=2.00 loops=1)
+                           Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                           Buffers: shared hit=3
+                           ->  Function Scan on current_org_ids  (cost=0.25..0.35 rows=10 width=16) (actual time=0.051..0.052 rows=2.00 loops=1)
+                                 Buffers: shared hit=3
+               ->  Index Scan using tasks_assignee_due_idx on tasks t  (cost=0.88..93.56 rows=197 width=78) (actual time=0.034..8.022 rows=7946.50 loops=2)
+                     Index Cond: ((organization_id = os.organization_id) AND (assignee_id = app.current_user_id()) AND (due_date IS NOT NULL))
+                     Filter: ((ANY (organization_id = (hashed SubPlan 1).col1)) AND (due_date < ((now() AT TIME ZONE COALESCE(os.timezone, 'UTC'::text)))::date))
+                     Rows Removed by Filter: 7786
+                     Index Searches: 2
+                     Buffers: shared hit=30259
+                     SubPlan 1
+                       ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=0.018..0.025 rows=1.00 loops=1)
+                             Buffers: shared hit=3
+                             ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.000 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=324
+ Planning Time: 1.868 ms
+ Execution Time: 19.962 ms
+(38 rows)
+
+ROLLBACK

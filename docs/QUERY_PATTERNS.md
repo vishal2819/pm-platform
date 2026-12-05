@@ -43,12 +43,11 @@ page 1 cold 14.8 ms / warm 0.33 ms; SubPlan membership `loops=1`.
 
 ---
 
-## My overdue tasks (cross-org)
+## My overdue tasks — single org (bind parameter)
 
 `:today` is resolved before the query: `SELECT app.org_today($orgId)::text`.
-For cross-org queries, the repository either uses the caller's primary org's timezone
-or makes one per-org pass. Passing today as a bind parameter avoids a per-row correlated
-subquery (SubPlan `loops=N` → `loops=1`).
+Passing today as a bind parameter avoids a per-row correlated subquery
+(SubPlan `loops=N` → `loops=1`).
 
 ```sql
 SELECT t.id, t.title, t.due_date, t.project_id, t.status_id
@@ -67,9 +66,46 @@ Index used: `tasks_assignee_due_idx (org, assignee, due_date)` partial
 Bitmap scan on 15,893 matching rows → top-N sort → 9.5 ms (MEASURED, pm_bench, with
 15 k assignee matches, today as a constant).
 
-**Cross-org at a timezone boundary:** two orgs in different timezones at a date boundary
-disagree on "today". The repository calls `app.org_today($orgId)` per org. Test:
-`tests/phase2-amendments.test.ts` → `uses per-org timezone`.
+---
+
+## My overdue tasks — cross-org (CTE over organization_settings)
+
+For cross-org queries (my-overdue-across-projects, cross-org taskSummary), compute
+`org_today` once per organization via a CTE joined to `organization_settings`, not per row.
+This avoids the 508 ms correlated-subquery anti-pattern and correctly handles timezone
+boundaries where two orgs disagree on "today".
+
+```sql
+WITH org_today AS (
+  SELECT os.organization_id,
+         (now() AT TIME ZONE COALESCE(os.timezone, 'UTC'))::date AS today
+  FROM organization_settings os
+  WHERE os.organization_id IN (SELECT * FROM app.current_org_ids())
+)
+SELECT t.id, t.title, t.due_date, t.project_id, t.status_id
+FROM tasks t
+JOIN org_today ot ON ot.organization_id = t.organization_id
+WHERE t.deleted_at    IS NULL
+  AND t.completed_at  IS NULL
+  AND t.assignee_id   = app.current_user_id()
+  AND t.due_date      IS NOT NULL
+  AND t.due_date      < ot.today
+ORDER BY t.due_date, t.id
+LIMIT :first;
+```
+
+Index used: `tasks_assignee_due_idx (org, assignee, due_date)` partial.
+The CTE produces 2–3 rows (one per org the user belongs to); the join converts the
+`organization_id` filter to an index leading key, so each org is an independent index scan.
+MEASURED on pm_bench (250k tasks, user in 2 orgs, 15,893 matching rows):
+
+- Single-org bind-param form (using `current_date`): 21.2 ms
+- CTE cross-org form (per-org timezone): 20.0 ms
+
+**Cross-org at a timezone boundary:** two orgs 20 hours apart (UTC+14 / UTC-10) disagree on
+the calendar date at server `now()`. The CTE computes `today` per org from
+`organization_settings.timezone`. Test: `tests/phase3-amendments.test.ts` →
+`two-org timezone boundary at fixed timestamp`.
 
 ---
 

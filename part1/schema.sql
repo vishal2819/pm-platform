@@ -79,6 +79,78 @@ CREATE TYPE public.status_category AS ENUM (
 );
 
 --
+-- Name: accept_invitation(text); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.accept_invitation(p_token_hash text) RETURNS uuid
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+    AS $$
+DECLARE
+  v_invitation invitations%ROWTYPE;
+  v_user_id uuid;
+BEGIN
+  -- 1. Find pending + unexpired invitation by token_hash
+  SELECT * INTO v_invitation
+  FROM invitations
+  WHERE token_hash = p_token_hash
+    AND state = 'pending'
+    AND expires_at > now();
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Invalid or expired invitation token'
+      USING ERRCODE = 'P0001';
+  END IF;
+
+  -- 2. Resolve user by invitation.email → users.id
+  SELECT id INTO v_user_id
+  FROM users
+  WHERE email = v_invitation.email;
+
+  IF NOT FOUND THEN
+    -- User doesn't exist yet; in production this would trigger sign-up flow
+    -- For now, treat as failure (uniform error, no membership created)
+    RAISE EXCEPTION 'User not found for invitation email'
+      USING ERRCODE = 'P0001';
+  END IF;
+
+  -- 3. Insert membership (organization_id, user_id, role='member')
+  -- memberships has composite PK (organization_id, user_id), no id column.
+  INSERT INTO memberships (organization_id, user_id, role)
+  VALUES (v_invitation.organization_id, v_user_id, 'member')
+  ON CONFLICT (organization_id, user_id) DO NOTHING;
+
+  -- 4. Update invitation state = 'accepted', accepted_at = now()
+  UPDATE invitations
+  SET state = 'accepted',
+      accepted_at = now()
+  WHERE id = v_invitation.id;
+
+  -- 5. Write activity_log row (actor = the invitee user, action = 'accept_invitation')
+  -- activity_log schema: task_id (nullable), field, old_value, new_value
+  INSERT INTO activity_log (organization_id, actor_id, action, task_id, field, old_value, new_value)
+  VALUES (
+    v_invitation.organization_id,
+    v_user_id,
+    'accept_invitation',
+    NULL, -- no task associated
+    'invitation',
+    jsonb_build_object('id', v_invitation.id, 'email', v_invitation.email, 'role', v_invitation.role),
+    jsonb_build_object('state', 'accepted', 'accepted_at', now())
+  );
+
+  -- 6. Return the user_id as membership identifier (memberships has no id column)
+  RETURN v_user_id;
+END;
+$$;
+
+--
+-- Name: FUNCTION accept_invitation(p_token_hash text); Type: COMMENT; Schema: app; Owner: -
+--
+
+COMMENT ON FUNCTION app.accept_invitation(p_token_hash text) IS 'Accepts a pending invitation by token_hash. Creates membership for the invitee, marks invitation accepted, writes activity log. Owned by pm_owner, SECURITY DEFINER. Fixed to match activity_log schema (task_id, field, old_value, new_value). Returns user_id since memberships has composite PK (organization_id, user_id).';
+
+--
 -- Name: bump_version(); Type: FUNCTION; Schema: app; Owner: -
 --
 
@@ -220,25 +292,269 @@ CREATE FUNCTION app.member_role(p_organization_id uuid) RETURNS public.membershi
 $$;
 
 --
+-- Name: memberships_delete_unassign_tasks(); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.memberships_delete_unassign_tasks() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+    AS $$
+BEGIN
+  -- Unassign tasks for this membership
+  UPDATE public.tasks
+  SET assignee_id = NULL,
+      updated_at = now()
+  WHERE organization_id = OLD.organization_id
+    AND assignee_id = OLD.user_id;
+
+  RETURN OLD;
+END;
+$$;
+
+--
 -- Name: org_today(uuid); Type: FUNCTION; Schema: app; Owner: -
 --
 
 CREATE FUNCTION app.org_today(p_organization_id uuid) RETURNS date
-    LANGUAGE sql STABLE SECURITY DEFINER
+    LANGUAGE sql STABLE
     SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
   SELECT (now() AT TIME ZONE COALESCE(
-    (SELECT timezone FROM public.organization_settings
-     WHERE organization_id = p_organization_id),
+    (SELECT timezone FROM organization_settings WHERE organization_id = p_organization_id),
     'UTC'
-  ))::date
+  ))::date;
 $$;
 
 --
 -- Name: FUNCTION org_today(p_organization_id uuid); Type: COMMENT; Schema: app; Owner: -
 --
 
-COMMENT ON FUNCTION app.org_today(p_organization_id uuid) IS 'Returns the current calendar date in the organization''s timezone. Used for overdue calculations so all members of an org agree on "today" regardless of server timezone.';
+COMMENT ON FUNCTION app.org_today(p_organization_id uuid) IS 'Returns the organization''s calendar date in its own timezone. Invoker rights (not SECURITY DEFINER): reads organization_settings under RLS. Non-members see 0 rows → COALESCE falls back to UTC.';
+
+--
+-- Name: rank_alphabet(); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.rank_alphabet() RETURNS text
+    LANGUAGE sql IMMUTABLE
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+    AS $$ SELECT '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz' $$;
+
+--
+-- Name: rank_initial_positions(integer); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.rank_initial_positions(p_count integer) RETURNS text[]
+    LANGUAGE plpgsql IMMUTABLE
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+    AS $$
+DECLARE
+  alphabet CONSTANT text := '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+  base CONSTANT int := 62;
+  mid_idx CONSTANT int := 31; -- index of 'V' (base/2)
+  cur_idx int := mid_idx;
+  mid text;
+  result text[] := '{}';
+  i int;
+BEGIN
+  FOR i IN 1..p_count LOOP
+    -- Encode cur_idx in base-62
+    mid := '';
+    IF cur_idx = 0 THEN
+      mid := '0';
+    ELSE
+      DECLARE
+        val int := cur_idx;
+      BEGIN
+        WHILE val > 0 LOOP
+          mid := substr(alphabet, (val % base)::int + 1, 1) || mid;
+          val := val / base;
+        END LOOP;
+      END;
+    END IF;
+
+    result := result || mid;
+    cur_idx := cur_idx + 1;
+  END LOOP;
+  RETURN result;
+END;
+$$;
+
+--
+-- Name: rank_midpoint(text, text); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.rank_midpoint(a text, b text) RETURNS text
+    LANGUAGE plpgsql IMMUTABLE
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+    AS $$
+DECLARE
+  alphabet CONSTANT text := '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+  base CONSTANT int := 62;
+  mid_char CONSTANT char := 'V'; -- alphabet[31] (base/2), the "middle" character
+  i int;
+  ai int;
+  bi int;
+  alen int := length(a);
+  blen int := length(b);
+  maxlen int := greatest(alen, blen);
+BEGIN
+  IF a >= b THEN
+    RAISE EXCEPTION 'rank_midpoint: a must be < b, got a=%, b=%', a, b;
+  END IF;
+
+  -- Scan for first position where a[i] + 1 < b[i]
+  FOR i IN 0..maxlen LOOP
+    -- Get base-62 value of a[i] (0 if past end), b[i] (base-1 if past end)
+    IF i < alen THEN
+      ai := strpos(alphabet, substr(a, i + 1, 1)) - 1;
+    ELSE
+      ai := 0; -- implicit '0' (smallest char) for shorter string
+    END IF;
+
+    IF i < blen THEN
+      bi := strpos(alphabet, substr(b, i + 1, 1)) - 1;
+    ELSE
+      bi := base - 1; -- implicit 'z' (largest char) for shorter string
+    END IF;
+
+    -- Can we increment a[i] and still be < b[i]?
+    IF ai + 1 < bi THEN
+      -- Return a[0..i-1] + char(ai + 1)
+      RETURN substr(a, 1, i) || substr(alphabet, ai + 2, 1);
+    END IF;
+
+    -- If a[i] > b[i], ordering violated (should not happen if a < b)
+    IF ai > bi THEN
+      RAISE EXCEPTION 'rank_midpoint: internal error a>=b at pos % (a=%, b=%)', i, a, b;
+    END IF;
+    -- Else ai == bi, continue to next position
+  END LOOP;
+
+  -- No position found where we can increment: a is prefix of b or equal up to minlen
+  -- Return a + middle character (guaranteed between a and b)
+  RETURN a || mid_char;
+END;
+$$;
+
+--
+-- Name: rank_neighbors(uuid, uuid, text); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.rank_neighbors(p_project_id uuid, p_status_id uuid, p_position text) RETURNS TABLE(prev_position text, next_position text)
+    LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+    AS $$
+  SELECT
+    (SELECT position FROM tasks
+     WHERE project_id = p_project_id AND status_id = p_status_id AND deleted_at IS NULL
+       AND position < p_position
+     ORDER BY position DESC LIMIT 1) AS prev_position,
+    (SELECT position FROM tasks
+     WHERE project_id = p_project_id AND status_id = p_status_id AND deleted_at IS NULL
+       AND position > p_position
+     ORDER BY position ASC LIMIT 1) AS next_position;
+$$;
+
+--
+-- Name: rank_rebalance_column(uuid, uuid); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.rank_rebalance_column(p_project_id uuid, p_status_id uuid) RETURNS integer
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+    AS $$
+DECLARE
+  task_ids uuid[];
+  tid uuid;
+  i int := 0;
+  n int;
+  mid text;
+  alphabet CONSTANT text := '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+  base CONSTANT int := 62;
+  mid_idx CONSTANT int := 31; -- index of 'V' (base/2)
+  cur_idx int := mid_idx;
+BEGIN
+  -- Collect task IDs in current position order
+  SELECT array_agg(id ORDER BY position COLLATE "C") INTO task_ids
+  FROM tasks
+  WHERE project_id = p_project_id AND status_id = p_status_id AND deleted_at IS NULL;
+
+  IF task_ids IS NULL OR array_length(task_ids, 1) = 0 THEN
+    RETURN 0;
+  END IF;
+
+  n := array_length(task_ids, 1);
+
+  -- Generate evenly-spaced keys starting from 'V' (middle of alphabet)
+  -- Each subsequent key increments the base-62 index
+  -- This produces: 'V', 'W', 'X', ..., 'Z', 'a', 'b', ...
+  -- For more than (base - mid_idx) tasks, keys grow to 2 chars: 'V0', 'V1', etc.
+  FOREACH tid IN ARRAY task_ids LOOP
+    i := i + 1;
+
+    -- Encode cur_idx in base-62
+    mid := '';
+    IF cur_idx = 0 THEN
+      mid := '0';
+    ELSE
+      DECLARE
+        val int := cur_idx;
+      BEGIN
+        WHILE val > 0 LOOP
+          mid := substr(alphabet, (val % base)::int + 1, 1) || mid;
+          val := val / base;
+        END LOOP;
+      END;
+    END IF;
+
+    -- Ensure it fits the CHECK constraint
+    IF length(mid) > 64 THEN
+      RAISE EXCEPTION 'rank_rebalance_column: generated position too long (%)', length(mid);
+    END IF;
+
+    -- Update position and bump version in single statement
+    UPDATE tasks
+    SET position = mid,
+        version = version + 1,
+        updated_at = now()
+    WHERE id = tid;
+
+    cur_idx := cur_idx + 1; -- next key
+  END LOOP;
+
+  RETURN i;
+END;
+$$;
+
+--
+-- Name: tasks_assignee_membership_check(); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.tasks_assignee_membership_check() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+    AS $$
+BEGIN
+  -- Allow NULL assignee (unassigned)
+  IF NEW.assignee_id IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  -- Check that the assignee is a member of the task's organization
+  IF NOT EXISTS (
+    SELECT 1 FROM public.memberships m
+    WHERE m.organization_id = NEW.organization_id
+      AND m.user_id = NEW.assignee_id
+  ) THEN
+    RAISE EXCEPTION 'assignee % is not a member of organization %',
+      NEW.assignee_id, NEW.organization_id
+      USING ERRCODE = '23503'; -- foreign_key_violation
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
 
 --
 -- Name: set_updated_at(); Type: FUNCTION; Schema: public; Owner: -
@@ -415,6 +731,12 @@ CREATE TABLE public.schema_migrations (
     checksum text NOT NULL,
     applied_at timestamp with time zone DEFAULT now() NOT NULL
 );
+
+--
+-- Name: TABLE schema_migrations; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.schema_migrations IS 'Migration history. pm_app has SELECT only; DML restricted to pm_owner via migration runner.';
 
 --
 -- Name: task_labels; Type: TABLE; Schema: public; Owner: -
@@ -735,6 +1057,18 @@ CREATE TRIGGER comments_set_updated_at BEFORE UPDATE ON public.comments FOR EACH
 CREATE TRIGGER invitations_set_updated_at BEFORE UPDATE ON public.invitations FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 --
+-- Name: memberships memberships_delete_unassign_tasks; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER memberships_delete_unassign_tasks BEFORE DELETE ON public.memberships FOR EACH ROW EXECUTE FUNCTION app.memberships_delete_unassign_tasks();
+
+--
+-- Name: TRIGGER memberships_delete_unassign_tasks ON memberships; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TRIGGER memberships_delete_unassign_tasks ON public.memberships IS 'Backstop for direct SQL DELETE on memberships: unassigns the member''s tasks by setting assignee_id to NULL. The removeMember service does this explicitly and also writes activity_log rows.';
+
+--
 -- Name: memberships memberships_last_owner; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -771,6 +1105,18 @@ CREATE TRIGGER project_statuses_set_updated_at BEFORE UPDATE ON public.project_s
 CREATE TRIGGER projects_set_updated_at BEFORE UPDATE ON public.projects FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 --
+-- Name: tasks tasks_assignee_membership_check; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tasks_assignee_membership_check BEFORE INSERT OR UPDATE OF assignee_id, organization_id ON public.tasks FOR EACH ROW EXECUTE FUNCTION app.tasks_assignee_membership_check();
+
+--
+-- Name: TRIGGER tasks_assignee_membership_check ON tasks; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TRIGGER tasks_assignee_membership_check ON public.tasks IS 'Ensures assignee is a member of the task''s organization. Fires on INSERT and UPDATE of assignee_id or organization_id.';
+
+--
 -- Name: tasks tasks_bump_version; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -794,6 +1140,19 @@ CREATE TRIGGER users_set_updated_at BEFORE UPDATE ON public.users FOR EACH ROW E
 
 ALTER TABLE ONLY public.activity_log
     ADD CONSTRAINT activity_log_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: activity_log activity_log_organization_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.activity_log
+    ADD CONSTRAINT activity_log_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES public.organizations(id) ON DELETE CASCADE;
+
+--
+-- Name: CONSTRAINT activity_log_organization_id_fkey ON activity_log; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON CONSTRAINT activity_log_organization_id_fkey ON public.activity_log IS 'Activity log rows are deleted when their organization is deleted (out-of-band). CASCADE ensures cleanup without orphans.';
 
 --
 -- Name: activity_log activity_log_organization_id_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -894,6 +1253,19 @@ ALTER TABLE ONLY public.task_labels
     ADD CONSTRAINT task_labels_organization_id_task_id_fkey FOREIGN KEY (organization_id, task_id) REFERENCES public.tasks(organization_id, id) ON DELETE CASCADE;
 
 --
+-- Name: tasks tasks_assignee_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tasks
+    ADD CONSTRAINT tasks_assignee_id_fkey FOREIGN KEY (assignee_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: CONSTRAINT tasks_assignee_id_fkey ON tasks; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON CONSTRAINT tasks_assignee_id_fkey ON public.tasks IS 'Assignee is a global user. When the user is deleted, tasks are unassigned. A trigger (tasks_assignee_membership_check) ensures the assignee is a member of the task''s organization. The service layer (removeMember) explicitly unassigns and writes activity rows before membership deletion.';
+
+--
 -- Name: tasks tasks_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -901,11 +1273,17 @@ ALTER TABLE ONLY public.tasks
     ADD CONSTRAINT tasks_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
 
 --
--- Name: tasks tasks_organization_id_assignee_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: tasks tasks_organization_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.tasks
-    ADD CONSTRAINT tasks_organization_id_assignee_id_fkey FOREIGN KEY (organization_id, assignee_id) REFERENCES public.memberships(organization_id, user_id) ON DELETE SET NULL;
+    ADD CONSTRAINT tasks_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES public.organizations(id) ON DELETE RESTRICT;
+
+--
+-- Name: CONSTRAINT tasks_organization_id_fkey ON tasks; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON CONSTRAINT tasks_organization_id_fkey ON public.tasks IS 'Task belongs to an organization. Organization deletion is not allowed via the app role (no DELETE policy on organizations), so RESTRICT is a backstop for direct SQL.';
 
 --
 -- Name: tasks tasks_organization_id_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -1189,7 +1567,13 @@ ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;
 -- Name: tasks tasks_delete; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tasks_delete ON public.tasks FOR DELETE USING (app.can_write(organization_id));
+CREATE POLICY tasks_delete ON public.tasks FOR DELETE TO pm_app USING (app.can_admin(organization_id));
+
+--
+-- Name: POLICY tasks_delete ON tasks; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON POLICY tasks_delete ON public.tasks IS 'Only admins+ can DELETE tasks. Plain members (can_write) can only soft-delete via UPDATE tasks SET deleted_at = now().';
 
 --
 -- Name: tasks tasks_insert; Type: POLICY; Schema: public; Owner: -
@@ -1240,6 +1624,13 @@ GRANT USAGE ON SCHEMA app TO pm_app;
 --
 
 GRANT USAGE ON SCHEMA public TO pm_app;
+
+--
+-- Name: FUNCTION accept_invitation(p_token_hash text); Type: ACL; Schema: app; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app.accept_invitation(p_token_hash text) FROM PUBLIC;
+GRANT ALL ON FUNCTION app.accept_invitation(p_token_hash text) TO pm_app;
 
 --
 -- Name: FUNCTION can_admin(p_organization_id uuid); Type: ACL; Schema: app; Owner: -
@@ -1296,6 +1687,33 @@ GRANT ALL ON FUNCTION app.member_role(p_organization_id uuid) TO pm_app;
 
 REVOKE ALL ON FUNCTION app.org_today(p_organization_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION app.org_today(p_organization_id uuid) TO pm_app;
+
+--
+-- Name: FUNCTION rank_initial_positions(p_count integer); Type: ACL; Schema: app; Owner: -
+--
+
+GRANT ALL ON FUNCTION app.rank_initial_positions(p_count integer) TO pm_app;
+
+--
+-- Name: FUNCTION rank_midpoint(a text, b text); Type: ACL; Schema: app; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app.rank_midpoint(a text, b text) FROM PUBLIC;
+GRANT ALL ON FUNCTION app.rank_midpoint(a text, b text) TO pm_app;
+
+--
+-- Name: FUNCTION rank_neighbors(p_project_id uuid, p_status_id uuid, p_position text); Type: ACL; Schema: app; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app.rank_neighbors(p_project_id uuid, p_status_id uuid, p_position text) FROM PUBLIC;
+GRANT ALL ON FUNCTION app.rank_neighbors(p_project_id uuid, p_status_id uuid, p_position text) TO pm_app;
+
+--
+-- Name: FUNCTION rank_rebalance_column(p_project_id uuid, p_status_id uuid); Type: ACL; Schema: app; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app.rank_rebalance_column(p_project_id uuid, p_status_id uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION app.rank_rebalance_column(p_project_id uuid, p_status_id uuid) TO pm_app;
 
 --
 -- Name: TABLE activity_log; Type: ACL; Schema: public; Owner: -
@@ -1355,7 +1773,7 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.projects TO pm_app;
 -- Name: TABLE schema_migrations; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.schema_migrations TO pm_app;
+GRANT SELECT ON TABLE public.schema_migrations TO pm_app;
 
 --
 -- Name: TABLE task_labels; Type: ACL; Schema: public; Owner: -
