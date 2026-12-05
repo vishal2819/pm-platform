@@ -427,7 +427,7 @@ export class TaskRepository extends BaseRepository {
 
     const initial = await this.executeOne<{ initial: string }>(
       client,
-      'SELECT app.rank_initial_positions(1)[1] AS initial',
+      'SELECT (app.rank_initial_positions(1))[1] AS initial',
       [],
     );
     if (!initial) throw new Error('Failed to generate initial position');
