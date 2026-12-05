@@ -16,6 +16,8 @@
     "dev:api": "npm run dev --workspace @pm/api",
     "dev:web": "npm run dev --workspace @pm/web",
     "build": "npm run build --workspaces --if-present",
+    "db:migrate": "npm run db:migrate --workspace @pm/api",
+    "db:seed": "npm run db:seed --workspace @pm/api",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",

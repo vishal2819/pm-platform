@@ -11,12 +11,18 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "db:migrate": "node --env-file-if-exists=../../.env --import tsx src/db/migrate-cli.ts",
+    "db:seed": "node --env-file-if-exists=../../.env --import tsx src/db/seed-cli.ts",
     "schema:export": "node scripts/export-schema.mjs",
     "schema:check": "node scripts/export-schema.mjs --check"
   },
   "dependencies": {
     "graphql": "16.15.0",
     "graphql-yoga": "6.1.1",
+    "pg": "8.23.1",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
   }
 }
