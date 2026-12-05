@@ -9,7 +9,8 @@ is tested.
 - Browser → API: untrusted input, untrusted identity claims until the JWT is verified.
 - API → Postgres: trusted code, but the database is the last line of defence for tenancy, so
   the runtime role cannot bypass row-level security.
-- Migrations → Postgres: owner role, never reachable from the running API.
+- Migrations → Postgres: owner role. The only runtime exception is the dev-only
+  `/auth/dev-token` route, which 404s in production.
 
 ## Threat model (STRIDE-lite)
 

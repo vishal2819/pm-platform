@@ -7,7 +7,7 @@ const envSchema = z.object({
 
   // Non-owner role. RLS is only enforced because this connection cannot bypass it.
   DATABASE_URL: z.url(),
-  // Owner role, used by migrations only; never read by the running API.
+  // Owner role: migrations, plus the dev-only /auth/dev-token lookup (disabled in production).
   MIGRATION_DATABASE_URL: z.url().optional(),
 
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),

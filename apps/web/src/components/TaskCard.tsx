@@ -18,6 +18,15 @@ const PRIORITY_LABELS: Record<TaskCardItem['priority'], string> = {
   NONE: 'None',
 };
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Formats the UTC date part of an ISO due date as `17 Dec 2026` (locale-independent). */
+export function formatDueDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
+}
+
 export function TaskCard({ task, allStatuses, canWrite, onMoveTask }: TaskCardProps) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: task.id,
@@ -80,7 +89,7 @@ export function TaskCard({ task, allStatuses, canWrite, onMoveTask }: TaskCardPr
             dateTime={task.dueDate}
             className={`task-card__due ${overdue ? 'task-card__due--overdue' : ''}`}
           >
-            {overdue ? `Overdue · ${task.dueDate}` : task.dueDate}
+            {overdue ? `Overdue · ${formatDueDate(task.dueDate)}` : formatDueDate(task.dueDate)}
           </time>
         ) : null}
       </div>

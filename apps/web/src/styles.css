@@ -475,6 +475,10 @@ body {
   flex-direction: column;
   gap: 0.55rem;
   overflow-y: auto;
+  /* why: without paint containment Chrome counts this scroller's full card list in the
+     document scroll height, so the page scrolls thousands of pixels past the board into
+     blank canvas. Containment keeps the overflow inside the column. */
+  contain: paint;
 }
 
 .board-column__footer {

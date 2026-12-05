@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'graphql';
 import { createYoga } from 'graphql-yoga';
-import type { Pool } from 'pg';
+import { Client, type Pool } from 'pg';
 import { parseEnv, type AppEnv } from './config/env.js';
 import { schema, validateQueryLimits } from './graphql/schema.js';
 import { extractBearerToken, extractCookieToken, issueDevToken, verifyToken } from './lib/auth.js';
@@ -42,9 +42,14 @@ async function findUserById(pool: Pool, userId: string): Promise<{ id: string } 
   }
 }
 
-/** Returns the user UUID for a given email (no RLS; dev-only). */
-async function findUserIdByEmail(pool: Pool, email: string): Promise<string | null> {
-  const client = await pool.connect();
+/**
+ * Dev-only lookup by email. Before a session exists the app role cannot see `users` (RLS is
+ * self/same-org only), so this uses the owner connection. The route that calls it 404s in
+ * production; no other runtime path reads the owner URL.
+ */
+async function findUserIdByEmail(ownerUrl: string, email: string): Promise<string | null> {
+  const client = new Client({ connectionString: ownerUrl });
+  await client.connect();
   try {
     const result = await client.query<{ id: string }>(
       'SELECT id FROM users WHERE email = $1 LIMIT 1',
@@ -52,7 +57,7 @@ async function findUserIdByEmail(pool: Pool, email: string): Promise<string | nu
     );
     return result.rows[0]?.id ?? null;
   } finally {
-    client.release();
+    await client.end();
   }
 }
 
@@ -240,8 +245,11 @@ export function createApp(appEnv: AppEnv): App {
         return;
       }
 
-      // pm_app can SELECT on users without RLS (migration 0008 grants SELECT on all tables).
-      const userId = await findUserIdByEmail(pool, email);
+      // pm_app cannot read users before a session exists (RLS is self/same-org only); the
+      // dev-only route therefore uses the owner connection. It is disabled in production.
+      const userId = appEnv.MIGRATION_DATABASE_URL
+        ? await findUserIdByEmail(appEnv.MIGRATION_DATABASE_URL, email)
+        : null;
       if (!userId) {
         sendJson(res, 404, { error: `No seeded user with email: ${email}` });
         return;

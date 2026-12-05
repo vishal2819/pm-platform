@@ -79,7 +79,7 @@ describe('BoardColumn', () => {
     );
 
     expect(screen.getByText('Instrument the board query')).toBeInTheDocument();
-    expect(screen.getByText(/overdue/i)).toBeInTheDocument();
+    expect(screen.getByText('Overdue · 1 Jan 2020')).toBeInTheDocument();
     expect(screen.getByText('1 / 42')).toBeInTheDocument();
 
     await user.selectOptions(
