@@ -24,7 +24,7 @@ import {
   type ProjectRow,
   type UserRow,
 } from '../repositories/index.js';
-import { authorizeOrgAction, requireOrgMembership } from './authorization.js';
+import { authorizeOrgAction, canPerform } from './authorization.js';
 
 const MAX_ORGS_PER_USER = 10;
 const MAX_LABELS_PER_ORG = 100;
@@ -132,7 +132,7 @@ export class OrgService {
     first = 50,
     after?: string | null,
   ) {
-    await requireOrgMembership(client, this.memberships, userId, organizationId);
+    await authorizeOrgAction(client, this.memberships, userId, organizationId, 'org:read');
     const cappedFirst = Math.min(Math.max(first, 1), 100);
     if (after) decodeCursorStrict(after, 'membership');
 
@@ -181,7 +181,7 @@ export class OrgService {
       endCursor: string | null;
     };
   }> {
-    await requireOrgMembership(client, this.memberships, userId, organizationId);
+    await authorizeOrgAction(client, this.memberships, userId, organizationId, 'org:read');
     const cappedFirst = Math.min(Math.max(first, 1), 100);
     if (after) decodeCursorStrict(after, 'project');
 
@@ -224,17 +224,13 @@ export class OrgService {
       throw invalidInput(parsed.error.issues[0]?.message ?? 'Invalid invitation input');
     }
 
-    const membership = await requireOrgMembership(
+    await authorizeOrgAction(
       client,
       this.memberships,
       userId,
       parsed.data.organizationId,
+      'member:invite',
     );
-    const settings = await this.orgs.getSettings(client, parsed.data.organizationId);
-    const allowMemberInvite = Boolean(settings?.members_can_invite) && membership.role === 'member';
-    if (!allowMemberInvite && membership.role !== 'owner' && membership.role !== 'admin') {
-      throw forbidden('Your role does not permit inviting members');
-    }
 
     const rawToken = randomBytes(32).toString('base64url');
     return this.invitations.create(client, {
@@ -319,7 +315,7 @@ export class OrgService {
     const nextRole = toDbRole(role);
     if (
       (targetMembership.role === 'owner' || nextRole === 'owner') &&
-      actorMembership.role !== 'owner'
+      !canPerform(actorMembership.role, 'member:manage_owner')
     ) {
       throw forbidden('Only an organization owner may modify ownership');
     }
@@ -343,7 +339,9 @@ export class OrgService {
       });
       return updated;
     } catch (err) {
-      if ((err as { code?: string }).code === 'P0001') {
+      // 23514 is the `enforce_last_owner` trigger (check_violation): the transaction is
+      // already aborted, so translate it here rather than retrying.
+      if ((err as { code?: string }).code === '23514') {
         throw conflict('Cannot demote the last owner of an organization');
       }
       throw err;
@@ -370,7 +368,10 @@ export class OrgService {
     );
     if (!targetMembership) throw notFound('Membership not found');
 
-    if (targetMembership.role === 'owner' && actorMembership.role !== 'owner') {
+    if (
+      targetMembership.role === 'owner' &&
+      !canPerform(actorMembership.role, 'member:manage_owner')
+    ) {
       throw forbidden('Only an organization owner may remove an owner');
     }
 
@@ -390,7 +391,8 @@ export class OrgService {
       }
       return removed;
     } catch (err) {
-      if ((err as { code?: string }).code === 'P0001') {
+      // 23514 is the `enforce_last_owner` trigger (check_violation).
+      if ((err as { code?: string }).code === '23514') {
         throw conflict('Cannot remove the last owner of an organization');
       }
       throw err;

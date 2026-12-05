@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { decodeCursorStrict, encodeCursor } from '../lib/cursor.js';
-import { invalidInput, notFound } from '../lib/errors.js';
+import { forbidden, invalidInput, notFound } from '../lib/errors.js';
 import type {
   ActivityRepository,
   CommentRepository,
@@ -20,7 +20,7 @@ import {
   type TaskRow,
   type TaskSummaryResult,
 } from '../repositories/index.js';
-import { authorizeOrgAction, requireOrgMembership } from './authorization.js';
+import { authorizeOrgAction, canPerform, requireOrgMembership } from './authorization.js';
 
 const MAX_FILTER_LIST = 50;
 
@@ -153,7 +153,7 @@ export class TaskService {
     if (!z.string().uuid().safeParse(id).success) return null;
     const task = await this.tasks.findById(client, id);
     if (!task) return null;
-    await requireOrgMembership(client, this.memberships, userId, task.organization_id);
+    await authorizeOrgAction(client, this.memberships, userId, task.organization_id, 'org:read');
     return task;
   }
 
@@ -174,7 +174,13 @@ export class TaskService {
       }
       const project = await this.projects.findById(client, args.projectId);
       if (!project) throw notFound('Project not found');
-      await requireOrgMembership(client, this.memberships, userId, project.organization_id);
+      await authorizeOrgAction(
+        client,
+        this.memberships,
+        userId,
+        project.organization_id,
+        'org:read',
+      );
     }
 
     const filter = normalizeTaskFilter(args.filter);
@@ -235,7 +241,7 @@ export class TaskService {
     }
     const project = await this.projects.findById(client, projectId);
     if (!project) throw notFound('Project not found');
-    await requireOrgMembership(client, this.memberships, userId, project.organization_id);
+    await authorizeOrgAction(client, this.memberships, userId, project.organization_id, 'org:read');
 
     const filter = normalizeTaskFilter(rawFilter);
     return this.tasks.getSummary(client, projectId, filter);
@@ -507,17 +513,13 @@ export class TaskService {
       userId,
       existing.organization_id,
     );
-    if (membership.role === 'viewer') {
-      throw invalidInput('Viewers cannot delete comments');
-    }
-    if (membership.role === 'member' && existing.author_id !== userId) {
-      await authorizeOrgAction(
-        client,
-        this.memberships,
-        userId,
-        existing.organization_id,
-        'comment:delete_any',
-      );
+    const ownership = { actorId: userId, resourceOwnerId: existing.author_id };
+    // Admins and owners moderate any comment; members (and anyone else) only their own.
+    if (
+      !canPerform(membership.role, 'comment:delete_any') &&
+      !canPerform(membership.role, 'comment:delete_own', ownership)
+    ) {
+      throw forbidden('Your role does not permit deleting this comment');
     }
     return this.comments.delete(client, commentId);
   }

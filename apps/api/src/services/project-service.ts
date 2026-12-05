@@ -7,7 +7,7 @@ import type {
   StatusRepository,
 } from '../repositories/index.js';
 import { type ProjectRow, type StatusCategory, type StatusRow } from '../repositories/index.js';
-import { authorizeOrgAction, requireOrgMembership } from './authorization.js';
+import { authorizeOrgAction } from './authorization.js';
 
 const createProjectSchema = z.object({
   organizationId: z.string().uuid(),
@@ -43,7 +43,7 @@ export class ProjectService {
     if (!z.string().uuid().safeParse(id).success) return null;
     const project = await this.projects.findById(client, id);
     if (!project) return null;
-    await requireOrgMembership(client, this.memberships, userId, project.organization_id);
+    await authorizeOrgAction(client, this.memberships, userId, project.organization_id, 'org:read');
     return project;
   }
 
