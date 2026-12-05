@@ -11,7 +11,8 @@
 | 3     | Part 1.3 critique + amendments   | **Done**               |
 | 4     | Part 2.1 API resolvers           | **Done** (Tasks 1–9)   |
 | 5     | Part 2.2 Web board               | **Done** (code + docs) |
-| 6–8   | See `docs/PLAN.md`               | Not started            |
+| 6     | Benchmarks                       | **Done**               |
+| 7–8   | See `docs/PLAN.md`               | Not started            |
 
 ---
 
@@ -297,8 +298,10 @@ Part 1.2: done in Phase 2 below.
 - The 240k-row scratch data lives in `pm_bench`, a throwaway database; it is not in the repo
   and not part of any gate. The dataset was bulk-loaded ad hoc (`generate_series`); the
   Phase 6 harness makes that repeatable.
-- Phase 6's benchmark harness replaces these one-off EXPLAIN runs with repeatable p50/p95
-  measurements.
+- Phase 6 (now done) adds repeatable end-to-end p50/p95 measurements; it does not replace
+  these EXPLAIN runs. Plan shape and buffer behaviour are still evidenced by the files in
+  `docs/benchmarks/explain/`; Phase 6 measures HTTP latency, payload and statement counts
+  through the hardened app.
 
 ### Next phase (3)
 
@@ -705,3 +708,93 @@ documentation deliverable added in advance.
 
 Phase 4 (API resolvers, auth endpoint, DESIGN_DECISIONS.md) is being completed by the
 parallel agent. Once Phase 4 gates pass, Phase 6 (benchmarks) follows.
+
+---
+
+## Phase 6 — Benchmarks
+
+### Status
+
+**Done.** The harness is committed (`8241e1d`); results below were produced by the reviewed
+harness in one session on 2026-12-05 and published in
+[`docs/benchmarks/phase6-results.md`](benchmarks/phase6-results.md). Phase 7's RFC can cite
+these files.
+
+### Commands
+
+```bash
+npm run bench                                   # warmup 3 / 20 iterations / concurrency 1
+npm run bench -- --quick --concurrency 1,10,25   # repeatability + sweep
+```
+
+Both exited 0. The harness boots the real hardened app on an ephemeral port, mints a dev token
+for the `acme` owner, and writes JSON + Markdown under `docs/benchmarks/results/`.
+
+### Dataset
+
+`acme` / **Website Relaunch** `01a2474d-263d-7c05-99c6-81b7aa6f04ea`: **2,100 tasks** in the
+project, **2,400** non-deleted tasks total. Postgres 18.7 in Docker Desktop, 12 CPUs, Node
+v24.13.0, commit `8241e1d`.
+
+### Headline results (MEASURED — full run, `docs/benchmarks/results/phase6-20261205-234710-827.json`)
+
+Per request, warmups excluded, nearest-rank percentiles:
+
+| Scenario                                                                                    |       p50 ms |       p95 ms | payload B/req | SQL stmts / SELECTs per req |
+| ------------------------------------------------------------------------------------------- | -----------: | -----------: | ------------: | --------------------------: |
+| [`board-page`](benchmarks/phase6-results.md#per-request)                                    |        18.84 |        24.77 |        27,738 |                      13 / 9 |
+| [`board-page-2`](benchmarks/phase6-results.md#per-request)                                  |        19.73 |        22.84 |        27,827 |                      13 / 9 |
+| [`board-filtered`](benchmarks/phase6-results.md#per-request)                                |        17.85 |        19.40 |        27,700 |                      13 / 9 |
+| [`task-summary`](benchmarks/phase6-results.md#per-request)                                  |        15.62 |        25.61 |         1,118 |                      13 / 8 |
+| [`fetch-all-baseline`](benchmarks/phase6-results.md#fetch-all-baseline--one-full-traversal) | 17.45 (page) | 22.12 (page) |        55,434 |                      13 / 9 |
+
+One complete 2,100-task traversal at `first: 100` (same JSON → `perTraversal`): **21 pages,
+362.72 ms, 1,164,119 B, 273 statements, 189 SELECTs**.
+
+Concurrency (MEASURED, quick run `phase6-20261205-234727-839.json`; 50 `board-page` requests
+per level): 60.26 req/s at c=1, 169.49 at c=10, 167.80 at c=25, with p95 rising
+21.24 → 66.43 → 188.86 ms — throughput saturates around 10 concurrent requests while latency
+keeps growing. The repeat run reproduced the same order of magnitude (p50 30.89 vs 18.84 ms,
+per-traversal 424.94 vs 362.72 ms; identical payload bytes).
+
+### Defects found and fixed
+
+The harness exposed two `created_at` keyset cursor defects that the API tests had missed: the
+value signed into the cursor and the value the keyset compared were not the same precision, so
+microsecond-ordered rows could be skipped or repeated across pages. Fixed in
+**`a49e802` — `fix(api): bind keyset cursors to exact sort keys and sort mode`**: the
+repository returns the sort column as text (`cursor_key`), the service signs exactly that
+value, and `buildKeysetWhere` casts the primary placeholder to the column's type. A
+microsecond traversal regression test was added to `pagination.test.ts`. The harness workaround
+was removed; `board-page-2` and the full traversal now use the response `endCursor` directly.
+
+### Artifacts
+
+- `docs/benchmarks/results/phase6-20261205-234710-827.{json,md}` — full run.
+- `docs/benchmarks/results/phase6-20261205-234727-839.{json,md}` — quick run + sweep.
+- `docs/benchmarks/phase6-results.md` — method, tables, interpretation, reproduce steps.
+- `apps/api/scripts/bench/{run,stats}.ts`, `apps/api/tests/bench-stats.test.ts` — harness and
+  percentile tests.
+
+### Gates (run 2026-12-05, this machine, after the doc changes)
+
+| Gate         | Command                                   | Result (actual final line)                                |
+| ------------ | ----------------------------------------- | --------------------------------------------------------- |
+| Lint         | `npm run lint`                            | exit 0 — `eslint . --max-warnings 0` reported nothing     |
+| Format       | `npm run format:check`                    | exit 0 — `All matched files use Prettier code style!`     |
+| Typecheck    | `npm run typecheck`                       | exit 0 — api + web `tsc --noEmit`, no errors              |
+| Tests        | `npm test`                                | exit 0 — API 22 files / 228 tests; web 5 files / 17 tests |
+| Build        | `npm run build`                           | exit 0 — `✓ built in 554ms` (api tsc + web 907.94 kB)     |
+| Schema drift | `npm run schema:check`                    | exit 0 — `part1/schema.sql matches the migrations.`       |
+| Prod audit   | `npm audit --omit=dev --audit-level=high` | exit 0 — `found 0 vulnerabilities`                        |
+| Compose      | `docker compose config --quiet`           | exit 0 — no output                                        |
+
+### Open risks
+
+- Absolute latencies are single-machine (Windows 11 + Docker Desktop + containerised Postgres
+  on the same host, loopback HTTP) and environment-scoped (A9); they are not production SLOs.
+- The sweep measured the default pool only (`max: 20`). Pool-size variants (10/20/50) and the
+  filtered `totalCount` cost are still open; see `docs/FUTURE_WORK.md`.
+- `pg` emits one deprecation warning per process when DataLoader batches share a request client
+  (`client.query()` while executing). Correct today because `pg` queues; it will be an error in
+  pg 9. Pre-existing, not caused by the harness.

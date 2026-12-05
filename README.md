@@ -3,8 +3,9 @@
 Multi-tenant project management slice: a GraphQL API and a React task board, with the schema
 design, technical documentation and a performance RFC that explain the decisions behind them.
 
-> **Status: Phase 1 of 8.** Schema, migrations and RLS are in place; the API and board land
-> in Phases 4–5. Commands below are the ones verified at the current phase.
+> **Status: Phases 0–6 done; Phases 7–8 next.** Schema + RLS, GraphQL API, React board and
+> the benchmark harness are in place. The performance RFC (Phase 7) and final packaging
+> (Phase 8) remain.
 
 ## Stack
 
@@ -24,10 +25,10 @@ npm install
 npm run db:migrate     # schema + RLS
 npm run db:seed        # 3 orgs, 13 users, 2,400 tasks
 npm run lint && npm run typecheck && npm test
-npm run dev            # API on :4000, web on :5173 (web arrives in Phase 5)
+npm run dev            # API on :4000, web on :5173
 ```
 
-The sign-in flow arrives in Phase 4; the seed data is what that flow will log in against.
+Dev sign-in on the board uses the seeded personas (`owner@acme.test` et al.); no password.
 
 ## Repository map
 
@@ -43,6 +44,17 @@ The sign-in flow arrives in Phase 4; the seed data is what that flow will log in
 | `apps/web/`           | React board (Phase 5)                                               |
 | `part3/`              | Performance RFC (Phase 7)                                           |
 | `ai-transcript/`      | Prompt log and prompting commentary                                 |
+
+## Benchmarks
+
+```bash
+npm run bench                                    # full run (warmup 3 / 20 iterations)
+npm run bench -- --quick --concurrency 1,10,25   # quick repeatability + concurrency sweep
+```
+
+Status, method, MEASURED results and interpretation:
+[`docs/benchmarks/phase6-results.md`](docs/benchmarks/phase6-results.md). Raw JSON/Markdown
+artifacts live in `docs/benchmarks/results/`.
 
 ## Tests
 

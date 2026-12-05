@@ -1,0 +1,188 @@
+{
+  "generatedAt": "2026-12-05T18:17:27.839Z",
+  "environment": {
+    "os": "win32 10.0.26200 (x64)",
+    "arch": "x64",
+    "cpus": 12,
+    "node": "v24.13.0",
+    "nodeEnv": "development",
+    "logLevel": "fatal",
+    "postgres": "18.7",
+    "rateLimits": {
+      "ipPoints": 1000000,
+      "userPoints": 1000000,
+      "orgCreatePoints": 1000000
+    },
+    "dataset": {
+      "projectId": "01a2474d-263d-7c05-99c6-81b7aa6f04ea",
+      "projectName": "Website Relaunch",
+      "organization": "acme",
+      "tasks": 2100,
+      "totalTasks": 2400,
+      "timezone": "UTC"
+    },
+    "command": {
+      "warmup": 1,
+      "iterations": 5,
+      "quick": true,
+      "concurrency": [
+        1,
+        10,
+        25
+      ],
+      "sweepRequests": 50
+    }
+  },
+  "scenarios": [
+    {
+      "name": "board-page",
+      "requests": 5,
+      "latency": {
+        "count": 5,
+        "min": 27.39,
+        "mean": 30.76,
+        "p50": 30.89,
+        "p95": 34.02,
+        "max": 34.02
+      },
+      "latencyTotalMs": 153.81,
+      "payloadBytesMean": 27738,
+      "payloadBytesTotal": 138690,
+      "sqlStatements": 65,
+      "sqlSelects": 45,
+      "sqlStatementsPerRequest": 13,
+      "sqlSelectsPerRequest": 9
+    },
+    {
+      "name": "board-page-2",
+      "requests": 5,
+      "latency": {
+        "count": 5,
+        "min": 26.33,
+        "mean": 31.36,
+        "p50": 30.96,
+        "p95": 37.83,
+        "max": 37.83
+      },
+      "latencyTotalMs": 156.81,
+      "payloadBytesMean": 27827,
+      "payloadBytesTotal": 139135,
+      "sqlStatements": 65,
+      "sqlSelects": 45,
+      "sqlStatementsPerRequest": 13,
+      "sqlSelectsPerRequest": 9,
+      "note": "after cursor is page 1 endCursor"
+    },
+    {
+      "name": "board-filtered",
+      "requests": 5,
+      "latency": {
+        "count": 5,
+        "min": 25.59,
+        "mean": 29.23,
+        "p50": 28.29,
+        "p95": 32.83,
+        "max": 32.83
+      },
+      "latencyTotalMs": 146.13,
+      "payloadBytesMean": 27700,
+      "payloadBytesTotal": 138500,
+      "sqlStatements": 65,
+      "sqlSelects": 45,
+      "sqlStatementsPerRequest": 13,
+      "sqlSelectsPerRequest": 9
+    },
+    {
+      "name": "task-summary",
+      "requests": 5,
+      "latency": {
+        "count": 5,
+        "min": 25.51,
+        "mean": 27.58,
+        "p50": 26.92,
+        "p95": 32.43,
+        "max": 32.43
+      },
+      "latencyTotalMs": 137.91,
+      "payloadBytesMean": 1118,
+      "payloadBytesTotal": 5590,
+      "sqlStatements": 65,
+      "sqlSelects": 40,
+      "sqlStatementsPerRequest": 13,
+      "sqlSelectsPerRequest": 8
+    },
+    {
+      "name": "fetch-all-baseline",
+      "requests": 105,
+      "latency": {
+        "count": 105,
+        "min": 12.33,
+        "mean": 20.24,
+        "p50": 20.11,
+        "p95": 27.83,
+        "max": 39.84
+      },
+      "latencyTotalMs": 2124.72,
+      "payloadBytesMean": 55434,
+      "payloadBytesTotal": 5820595,
+      "sqlStatements": 1365,
+      "sqlSelects": 945,
+      "sqlStatementsPerRequest": 13,
+      "sqlSelectsPerRequest": 9,
+      "traversals": 5,
+      "pagesPerTraversal": 21,
+      "perTraversal": {
+        "requests": 21,
+        "latencyTotalMs": 424.94,
+        "payloadBytesTotal": 1164119,
+        "sqlStatements": 273,
+        "sqlSelects": 189
+      },
+      "note": "full project traversal at first:100 (21 pages/pass); p50/p95 are per page, scenario columns are per request, per-traversal totals below"
+    }
+  ],
+  "concurrency": [
+    {
+      "concurrency": 1,
+      "requests": 50,
+      "elapsedMs": 829.68,
+      "throughputPerSecond": 60.26,
+      "latency": {
+        "count": 50,
+        "min": 11.14,
+        "mean": 16.43,
+        "p50": 16.63,
+        "p95": 21.24,
+        "max": 23.31
+      }
+    },
+    {
+      "concurrency": 10,
+      "requests": 50,
+      "elapsedMs": 295,
+      "throughputPerSecond": 169.49,
+      "latency": {
+        "count": 50,
+        "min": 49.76,
+        "mean": 58.33,
+        "p50": 57.04,
+        "p95": 66.43,
+        "max": 68.44
+      }
+    },
+    {
+      "concurrency": 25,
+      "requests": 50,
+      "elapsedMs": 297.97,
+      "throughputPerSecond": 167.8,
+      "latency": {
+        "count": 50,
+        "min": 104.08,
+        "mean": 135.9,
+        "p50": 127.13,
+        "p95": 188.86,
+        "max": 190.53
+      }
+    }
+  ]
+}

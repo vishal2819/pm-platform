@@ -7,8 +7,13 @@ become worth doing.
 
 - **Drag-and-drop** (dnd-kit) with optimistic move + rollback, keyboard-accessible. Priority
   stretch for Phase 5, shipped only if all required states and tests are green.
-- **Board virtualization** — measured in Phase 6; introduce only if per-column pagination
-  alone does not meet the target p95.
+- **Board virtualization** — measured in Phase 6 (2026-12-05): a 50-task column page on the
+  2,100-task project is p50 18.84 ms / p95 24.77 ms, 27,738 B, 13 statements (9 SELECTs)
+  (`docs/benchmarks/results/phase6-20261205-234710-827.json` — see
+  `docs/benchmarks/phase6-results.md`).
+  Per-column pagination keeps page cost flat (page 2 is within 0.9 ms of page 1), and the
+  second-page keyset walk shows no depth penalty. No target p95 exists yet — Phase 7 sets it —
+  so virtualisation stays deferred until a target is defined and a measured page misses it.
 - **Realtime board** — subscriptions or a sync engine once concurrent editing matters.
 - **Saved filters / views**, bulk edit, task detail drawer, mentions.
 
@@ -56,16 +61,16 @@ These were identified during the Phase 3 → Phase 4 handoff but are not Phase 3
 ### 3. Pool re-measure with real board query + timeouts
 
 - **What**: Benchmark connection pool saturation using the actual board column query (not `pg_sleep`), with `statement_timeout = 5s` and `idle_in_transaction_session_timeout = 10s` set. Measure max throughput at pool sizes 10/20/50.
-- **Status**: **Timeouts done (Phase 4 Task 1 `d164bdf`, moved to startup `options` in Task 6 `9ef52de`).** The pool now sets both at connection time. The saturation benchmark itself is still open.
-- **Remaining**: the pool-size load test, Phase 6 alongside the benchmark harness.
-- **When**: Phase 6.
+- **Status**: **Timeouts done (Phase 4 Task 1 `d164bdf`, moved to startup `options` in Task 6 `9ef52de`).** The pool now sets both at connection time. **Phase 6 measured a saturation curve at the default pool (`max: 20`)**: 50 `board-page` requests gave 60.26 req/s at concurrency 1, 169.49 req/s at 10 and 167.80 req/s at 25, while p95 rose 21.24 → 66.43 → 188.86 ms (`docs/benchmarks/results/phase6-20261205-234727-839.json`). Throughput plateaus; extra concurrency only queues.
+- **Remaining**: the controlled pool-size comparison (10/20/50) — Phase 6 did not vary the pool, so the ceiling cannot be attributed to pool size yet. The harness has no flag for it.
+- **When**: before any claim about the scaling ceiling, or when an ops pass tunes the pool.
 
 ### 4. Filtered `totalCount` timing
 
 - **What**: Measure `SELECT count(*)` latency with various `TaskFilter` combinations (status, assignee, labels, search, due dates) on 100k-task project. Needed to size the `first` budget multiplier in the SDL header.
-- **Status**: Not done. Phase 2 measured aggregates without filters.
-- **Cost**: Benchmark script with filter permutations.
-- **When**: Phase 6.
+- **Status**: Still open. Phase 2 measured aggregates without filters; Phase 6 measured the filtered page itself (`board-filtered`: p50 17.85 / p95 19.40 ms, 27,700 B, 13 statements) but the benchmark query does not select `totalCount`, so the filtered count cost is still unmeasured.
+- **Cost**: Benchmark script with filter permutations, selecting `totalCount`.
+- **When**: Phase 7, if the RFC's `first` budget argument needs it.
 
 ### 5. Alias-amplification test + cost limit
 
