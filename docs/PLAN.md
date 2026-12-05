@@ -43,7 +43,7 @@ long-term direction, so every artifact is written to survive an interview questi
 | 14  | 2.1 task filtering (status/assignee/priority/due)   | `apps/api/src/graphql/schema.graphql`, `services/task-service.ts`                                       |
 | 15  | 2.1 cursor pagination                               | `apps/api/src/lib/cursor.ts`, repository keyset SQL                                                     |
 | 16  | 2.1 summary/aggregation query                       | `apps/api/src/repositories/task-repository.ts`, `taskSummary` field                                     |
-| 17  | 2.1 authorization by organization                   | `apps/api/src/auth/context.ts`, `services/authorization.ts`                                             |
+| 17  | 2.1 authorization by organization                   | `apps/api/src/auth/context.ts`, `services/authorization.ts`, `docs/adr/0007-authentication.md`          |
 | 18  | 2.1 resolvers, ≥80 lines meaningful                 | `apps/api/src/graphql/resolvers/`                                                                       |
 | 19  | 2.1 design decisions, 200–300 words                 | `apps/api/DESIGN_DECISIONS.md`                                                                          |
 | 20  | 2.2 board, filters, stats, visualization, states    | `apps/web/src/components/`, `hooks/useTaskBoard.ts`                                                     |

@@ -7,6 +7,32 @@ exports are supplied by the candidate in `ai-transcript/raw/` and are not edited
 
 ## Phase 0 — foundation and plan
 
+**[Me] Challenged the plan before execution.** The agent's first plan used a
+single-org GUC for RLS (assumption A3). I recognised that Task 2.1 and the
+"overdue tasks across projects" query need cross-org reads, so I required
+membership-based policies, plus an explicit migration-tool ADR and pinned
+image tags. Result: ADR 0004 rewritten, ADR 0006 added.
+
+**[Me, with a second model] Reviewed the Phase 0 output.** Used a separate
+Claude chat to review ADRs 0001–0006. Findings I accepted:
+
+1. `memberships_self` hides teammates, which breaks assignee names and
+   per-assignee counts → SECURITY DEFINER org-id helper.
+2. `SET LOCAL … = $1` is invalid (SET takes no bind params) → `set_config(..., true)`.
+3. ADR 0006 made an unverified claim about other runners' locking → verify in docs.
+4. "The brief requires…" cited requirements that came from my own prompt, not
+   the assignment → reworded as self-imposed project standards.
+5. PDF-to-text conversion damaged ASSIGNMENT.md (IC5, "Task 2.1", truncated
+   deliverable bullets) → fixed by hand.
+   **Outcome:** all five applied. ADR 0004 now uses `app.current_org_ids()`;
+   identity is set with `set_config(..., true)`; ADR 0006 was checked against
+   node-pg-migrate's documented advisory lock; A1/ADR 0002 say "project
+   standards (self-imposed)". The damaged ASSIGNMENT.md was left untouched
+   beyond the earlier repair: `ai-transcript/raw/` is never edited.
+
+**[Agent] Self-caught during build:** jsdom@31 engine mismatch, graphql@17
+duplicate-module failure under Vitest, missing @vitejs/plugin-react (the three
+items above) — found by running install, tests and typecheck, not by review.
 **Prompt intent.** Scaffold a two-package monorepo for a graded take-home: strict TypeScript,
 ESLint + security plugin, Prettier, Vitest, CI with a Postgres service, pinned Docker/Postgres
 tags, six ADRs, and a requirements→deliverable traceability table. Constraints given: phase

@@ -19,6 +19,10 @@ hand-edited migrations anyway. Drizzle and Kysely both support raw SQL and migra
 the schema here is policy-heavy (RLS, `FORCE`, composite FKs, partial indexes), so the
 migration files are raw SQL regardless.
 
+The RLS requirement, the request-scoped transaction and the SQL-only operational preferences
+are **project standards (self-imposed)** — choices made for this submission, not items the
+assignment spells out.
+
 ## Options
 
 1. **`pg` + hand-written SQL** in a thin repository layer, SQL migrations as source of truth.
