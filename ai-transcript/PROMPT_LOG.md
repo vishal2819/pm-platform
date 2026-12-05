@@ -173,3 +173,64 @@ ROLLBACK;`. Board column 4.5 ms cold / 0.2 ms warm on `tasks_column_position_uq`
 - **A3 verified:** the `app.current_org_ids()` RLS subquery shows as a hashed
   SubPlan with `loops=1` in every plan — once per statement, never per row. No plan
   contradicts ADR 0004 or A3; no schema change made or proposed.
+
+## 2026-12-05 ~17:00 — Task 1.3: independent AI architecture critique (prompt log)
+
+**Role requested:** Skeptical principal engineer, architecture review of the Part 1 schema
+(Task 1.3 of `docs/ASSIGNMENT.md`).
+**Scope given to the model:** `part1/schema.sql`, `part1/schema.graphql`,
+`part1/TECHNICAL_DOCUMENTATION.md`, `docs/adr/*`, migrations.
+**Excluded for independence:** `ai-transcript/` (except this log), `docs/PROGRESS.md`,
+`docs/PROMPT_LOG.md` (content).
+**Constraints:** no schema/code modifications; VERIFIED findings must be read-only probes in
+rolled-back transactions; five mandatory review areas (N+1, consistency, 100× scalability,
+security, indexes/denormalization); each finding carries ID/area/severity/evidence/scenario/
+fix/cost/confidence; end with top-5 priorities; save critique to `part1/AI_CRITIQUE.md`
+unmodified; scaffold (not final text) for `part1/MY_ANALYSIS.md`.
+
+**Prompt (verbatim):**
+
+> ROLE: Skeptical principal engineer doing an architecture review for Task 1.3 of
+> docs/ASSIGNMENT.md. Do NOT read ai-transcript/, docs/PROGRESS.md, or docs/PROMPT_LOG.md;
+> I want an independent critique. You may read part1/schema.sql, part1/schema.graphql,
+> part1/TECHNICAL_DOCUMENTATION.md, docs/adr/, and the migrations. Do not modify any schema
+> or code.
+>
+> Review the schema I designed and cover exactly these five areas: (1) N+1 risks in GraphQL
+> resolvers, (2) data consistency (denormalized counters, status transitions, versioning,
+> ordering/rank, soft delete), (3) scalability bottlenecks at 100x current data volume,
+> (4) security (tenant isolation, authorization gaps, RLS, SECURITY DEFINER functions,
+> GraphQL abuse), (5) missing indexes or denormalization opportunities.
+>
+> For each finding: ID, area, severity (Critical/High/Medium/Low), evidence (file +
+> table/column/policy/field name), concrete failure scenario, proposed fix, cost/risk of the
+> fix, confidence. Label each as VERIFIED (you ran a query or test against the dev database,
+> include the command and output; read-only, inside a rolled-back transaction) or REASONED.
+> Also list what you checked and found sound, so I can calibrate. End with your top 5
+> priorities and why.
+>
+> Save the critique unmodified as part1/AI_CRITIQUE.md. Log this prompt in
+> ai-transcript/PROMPT_LOG.md.
+>
+> Then create part1/MY_ANALYSIS.md as a SCAFFOLD ONLY: headings and guiding questions
+> (where I agree, where I disagree and why, what the critique missed, what I'd fix first and
+> why, trade-offs), plus 5-8 candidate gaps you independently believe the critique missed or
+> got wrong, each with the evidence needed to verify it. Do NOT write the final 500-750
+> words. Run gates, commit, summarize, stop.
+
+**Model behaviour notes (prompting strategy, brief):**
+
+- The model provisioned the empty dev DB itself (`npm run db:migrate`, `npm run db:seed`)
+  before probing — flagged to me, acceptable since it only touched local docker Postgres.
+- 13 read-only probes in rolled-back transactions (P1–P13, listed in the critique's
+  evidence index). Headline outputs: fail-closed tenancy; non-member `can_admin` NULL on
+  invitations/memberships inserts (SEC-1); `tasks_delete` policy = `can_write` (C-2);
+  `activity_log` has 0 FKs to `organizations` (C-1); overdue COUNT = seq scan at 2.4k rows
+  (S-1/I-1); trigram similarity is case-insensitive (I-5/G3); cross-tenant `org_today`
+  succeeds (SEC-2).
+- Discovered migration 0003 existed but `part1/schema.sql` had not been re-exported →
+  `schema:check` gate red (C-7). Not fixed (user constraint: no schema modification).
+- Gates: lint/format/typecheck/test/build/audit green; schema:check failing (pre-existing).
+
+**Outputs:** `part1/AI_CRITIQUE.md` (23 findings across the 5 areas + sound-list + top-5 +
+evidence index); `part1/MY_ANALYSIS.md` (scaffold with G1–G8 candidate-gap checklist).
