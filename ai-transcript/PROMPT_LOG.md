@@ -1,14 +1,18 @@
 # Prompt log
 
 Running record of prompt intent, what was validated, and what was rejected. Raw session
-exports are supplied by the candidate in `ai-transcript/raw/` and are not edited here.
+exports live in `ai-transcript/raw/`; they are generated verbatim from the local OpenCode session
+store (see `scripts/export-opencode-transcript.mjs`) and are never hand-edited.
 
-**Raw transcript status (submission blocker).** `ai-transcript/raw/` currently holds one file,
-`phase-01-build.md`, a single build-session export. There is no raw export covering the Phase 1
-amendment rounds, Phases 2–7, or Phase 8; those sessions live outside this repository and are
-candidate-supplied. They must be exported into `raw/` before submission, because the assignment
-requires the complete, unedited transcript. This log summarises intent and validation; it is not
-a substitute for the exports, and nothing here is reconstructed from memory as if it were one.
+**Raw transcript status.** `ai-transcript/raw/` now holds the session exports for the whole
+assessment: `session-main.md` (the main build session, Phases 0–8), `session-part1-critique.md`
+(the independent Part 1.3 critique run), `session-frontend-and-backend-connect-in-browser.md` (the
+separate frontend/backend connection session), and `session-subagents.md` (every child session
+spawned for the phase tasks, in creation order). Each file exports the user prompts, assistant
+replies, tool calls and tool output verbatim; internal reasoning traces are omitted because they
+are model working state, not prompts or replies. `phase-01-build.md` is an earlier partial snapshot
+of the main session and is kept as supplied. The exports were produced on 2026-12-06 from session
+storage — nothing in them is reconstructed from memory.
 
 ---
 
@@ -441,6 +445,8 @@ Audit findings and fixes:
 - `apps/web/DESIGN_DECISIONS.md` measured 310 prose words against the 200–300 requirement; trimmed
   to 298. `part1/TECHNICAL_DOCUMENTATION.md` (1,293) and the RFC (1,574) are inside their ranges.
 - `.env.example` still said "once Phase 4 lands"; corrected.
-- Two content gaps remain and neither can be closed by the model: `part1/MY_ANALYSIS.md` is still a
-  scaffold (the 500–750 word analysis is the candidate's own writing), and `ai-transcript/raw/`
-  holds only `phase-01-build.md`. Both are recorded as submission blockers, not papered over.
+- Two content gaps were recorded at audit time and are now closed: `part1/MY_ANALYSIS.md` was a
+  scaffold and `ai-transcript/raw/` held only `phase-01-build.md`. A full analysis draft was written
+  from the scaffold's G1–G8 notes for the candidate to review and own, and the raw exports were
+  generated from session storage (see the status note at the top of this log). Neither was papered
+  over.

@@ -121,3 +121,15 @@ exit 0. Packaging defect: `docker compose up -d` raced the init scripts → `up 
 4. **Benchmarks and RFC targets.** Single-machine (A9); PROPOSED budgets have no production data.
 5. **No browser E2E.** jsdom component tests + API integration + harness only.
 6. **Bundle size.** 908 kB web chunk warning, deferred in `docs/FUTURE_WORK.md`.
+
+## Follow-up (same day, candidate-approved)
+
+Both blockers recorded above were addressed after the audit:
+
+- `part1/MY_ANALYSIS.md` now holds a 748-word draft built from the scaffold's G1-G8 notes and
+  re-verified repo evidence; the candidate still has to review, revise and own it.
+- `ai-transcript/raw/` now holds full session exports generated from local session storage by
+  `scripts/export-opencode-transcript.mjs` (reasoning traces omitted by design). Details in
+  `docs/PROGRESS.md`, Phase 8 "Transcript commentary".
+
+Gates were re-run on the final tree; the Phase 8 gate table in `docs/PROGRESS.md` is authoritative.

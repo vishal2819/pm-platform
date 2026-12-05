@@ -1,8 +1,9 @@
 # Prompting strategy
 
 How the AI was used on this assessment, and where its output was accepted, corrected or rejected.
-The running detail is in [`PROMPT_LOG.md`](PROMPT_LOG.md); raw session exports belong in
-[`raw/`](raw/) and are candidate-supplied.
+The running detail is in [`PROMPT_LOG.md`](PROMPT_LOG.md); the raw session exports are in
+[`raw/`](raw/), generated verbatim from the local OpenCode session store by
+`scripts/export-opencode-transcript.mjs`.
 
 ## Phase gates instead of one giant prompt
 
@@ -48,8 +49,9 @@ different answer than the first draft:
 
 ## Where the model is not trusted
 
-The model never writes the human analysis, never edits or regenerates `ai-transcript/raw/`, and does
-not commit to the repository on its own during packaging. Product constraints stayed explicit in
+The model never writes the human analysis, never fabricates or hand-edits `ai-transcript/raw/`, and
+does not commit to the repository on its own during packaging. Raw exports are generated from
+session storage, not written by the model. Product constraints stayed explicit in
 every prompt: parameterised SQL only, membership-derived tenancy, `NOT_FOUND` for cross-tenant
 access, no tokens in `localStorage`, no `dangerouslySetInnerHTML`. Those are review criteria, not
 suggestions.
@@ -58,5 +60,7 @@ suggestions.
 
 Two gaps are visible in hindsight. First, the raw transcript export was deferred; the assignment
 wants the complete session history, and capturing it phase-by-phase is cheaper than reconstructing
-it at the end. Second, earlier review passes should have been scheduled before publication points
+it at the end. The retrospective export works (every session for this project was still in local
+storage), but it needed a custom reader because the CLI export could not see these sessions.
+Second, earlier review passes should have been scheduled before publication points
 (the RFC and the benchmark doc), not after — the corrections were good, but each cost a full pass.

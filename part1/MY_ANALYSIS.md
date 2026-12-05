@@ -1,124 +1,43 @@
-# Part 1.3 — My Analysis (scaffold)
+<!-- Draft generated from the scaffold's G1-G8 notes and repo evidence; candidate to review and own before submission. -->
 
-> SCAFFOLD ONLY. Headings and guiding questions. Final 500–750 words go here later.
-> Inputs: `part1/AI_CRITIQUE.md` (the AI critique) + my own reading of schema/ADRs/migrations.
+# Part 1.3 — My Analysis
 
-## 1. Where I agree with the critique, and why
+## 1. Where I agree, and why
 
-- Walk through each finding I accept (N-x, C-x, S-x, SEC-x, I-x). For each: state the
-  agreement in one sentence + the piece of evidence that makes me accept it (a probe output,
-  an ADR line, a policy/DDL clause). Which findings do I accept _at their severity_?
-- Which "sound" items did I independently confirm, and which did I trust on faith?
+N-2 was "reasoned"; the code confirms it: `Task.comments` and `Task.activity` are per-task connections (`part1/schema.graphql:203-204`), and the resolver calls `listComments`/`listActivity` once per parent (`apps/api/src/graphql/schema.ts:522-568`, `apps/api/src/services/task-service.ts:524-550`). `loaders.ts` (23-34) batches users, projects, statuses and labels, but not comments or activity, so 100 cards mean 100+100 queries.
 
-## 2. Where I disagree, and why
+S-1 follows from the DDL: `tasks_summary_idx` keys on `(organization_id, project_id)` with `due_date` only `INCLUDE`d (`0001_init.sql:190-192`), and `completed_at` lives only in the assignee index's partial predicate (`0003_phase2_amendments.sql:59-63`). Neither column can be skipped for the project summary, so the scan is what the schema predicts.
 
-- Which findings do I downgrade / reject / consider out of scope? For each: the concrete
-  reason (wrong root cause, threat model not in play, cost outweighs benefit, ADR already
-  defers it deliberately).
-- Severity calibration: does the critique overweight any item? (e.g., a "High" that is
-  really a Phase 6 number, or a "Critical" that blocks nothing at current scope.)
-- Did the critique misattribute a finding to the wrong layer (schema vs service vs doc)?
+SEC-1 was real: `invitations_select` is `can_admin` (`0002_row_level_security.sql:281`) and `memberships_insert` requires `can_admin` (`0002:168-172`), which an invitee is not; 0006/0007 added the definer, the right shape. C-2 was real too — `tasks_delete` used `can_write` (`0002:225-226`) against ADR 0012's soft delete — and 0006:19-21 tightens it. I-5's mechanism is right, but its regression did not happen: the repository pins `t.title ILIKE` (`apps/api/src/repositories/tasks.ts:217`).
+
+## 2. Where I disagree or would downgrade
+
+N-4 is over-rated. `MAX_ORGS_PER_USER = 10` is enforced on create and accept (`apps/api/src/services/org-service.ts:29,111,272`), so the list is ten orgs at most, and `labels` is capped by its parent. Low, not Medium.
+
+S-4 is a deferral: ADR 0014 already names partitioning as the 100× answer, and doing it now buys partition maintenance for no current pressure. C-5 cannot occur — there is no restore mutation, only `archiveProject` (`schema.graphql:447`) and soft delete. S-2 is closed: `projectId` is required (`schema.graphql:410`).
 
 ## 3. What the critique missed
 
-- Gaps I found on my own reading that are absent from AI_CRITIQUE.md, or that it got
-  wrong. Candidate list below (items G1–G8) — keep the ones that survive my own
-  re-verification, drop the rest, and say which survived and with what evidence.
-- Anything the _assignment brief_ itself requires that neither the schema nor the critique
-  addresses?
+Three survive. G4: `app.accept_invitation` resolves the user by `users.email = v_invitation.email` (`0007:27-30`), not by the caller, while `users_update_self` lets any user change their own email with only the global unique constraint in the way (`0002:159-161`). The service uses `userId` only for the org-count check, then returns a membership for `acceptedUserId` (`org-service.ts:265-291`). If the invitee has no account, someone else can move their email onto the invited address and accept; if they do, any token holder can add them. The caller is never compared.
 
-## 4. What I would fix first, and why
+G6: `activity_log.old_value` and `new_value` are plain `jsonb` with no length CHECK (`0001:259-260`). `tasks.description` is capped at 20,000 characters (`0001:147`), so one edit can write roughly 40KB of audit, and the table has no UPDATE or DELETE policy. A retention multiplier, not a correctness bug.
 
-- My own top-3 (not the critique's top-5): what ships the most value per unit of risk, and
-  what has to land before Phase 4 resolvers can be written correctly?
-- Ordering constraints between the fixes (e.g., which findings share one migration train)?
-- What I explicitly would _not_ fix now, and the one-line justification for deferring each.
+G7: `projects.archived_at` exists (`0001:111`) and is set (`apps/api/src/repositories/projects.ts:115-129`), but `findByOrganization` and `countByOrganization` (76-96) never filter it, and `schema.graphql:167` exposes no filter. Archived projects stay in every list and their tasks in the cross-project feed.
 
-## 5. Trade-offs I'm accepting
+Five guesses did not survive. G1 is wrong as stated: the lock fires only on owner demotion or delete, not "any owner-role change". G2 was backwards — an `INCLUDE` column can be read but never used to skip. G3 is closed by `ILIKE`; G5 by the ten-org cap (`ROWS 10` at `0002:43` is accurate until that cap rises); G8 by boundary tests, including UTC−12 and UTC+14 (`apps/api/tests/phase2-amendments.test.ts:228-315`).
 
-- For each accepted trade-off: what is being given up, what breaks when (the trigger
-  condition), and where is it written down (ADR / FUTURE_WORK / this analysis)?
+## 4. What I would fix first
 
-## Candidate gaps the critique may have missed or gotten wrong
+1. Bind invitation acceptance to the authenticated caller — the only item that can grant access to the wrong principal.
+2. Add the overdue summary index on `(organization_id, project_id, due_date)`, partial on not-deleted and not-completed — one index for the scanned aggregate.
+3. Batch comments and activity by `task_id` — the resolver already issues per-card queries, and `labelsByTaskId` is the pattern to copy.
 
-### G1 — `enforce_last_owner` serializes all owner-role changes on one row
+I would not fix partitioning, the audit size cap or rank restore now: the first is a documented 100× move; the other two should ship with retention and the trash UI.
 
-The trigger takes `FOR UPDATE` on the `organizations` row for _any_ owner-role demotion or
-owner-row delete. Concurrent admin operations that touch owner rows (ownership transfer,
-last-owner guard) queue on that single row.
-**Evidence needed:** two concurrent role-change transactions as `pm_owner` against the same
-org; `pg_locks` / wait-event capture showing the second blocks on the org row; or an
-EXPLAIN/lock analysis of the trigger body. Verdict I need: is the contention window
-actually measurable at invitation-volume, or theoretical?
+## 5. Trade-offs I accept
 
-### G2 — Root cause of S-1 may be wrong (INCLUDE semantics vs planner cost)
+Definer-based acceptance gives up "every write goes through RLS as `pm_app`"; drift between function and service is invisible to RLS tests (ADR 0004/0008, 0007 header).
 
-The critique says the overdue seq scan is because `completed_at` is unindexed and `due_date`
-is INCLUDE-only. But INCLUDE columns _are_ stored and filterable in an index-only scan (just
-not skippable). The planner may have chosen seq scan on pure cost, not on column
-availability. If that's true, an index that only adds `completed_at` to the INCLUDE list
-might fix S-1 without a new index.
-**Evidence needed:** scratch table at ~240k rows, EXPLAIN (ANALYZE, BUFFERS) comparing
-(a) current `tasks_summary_idx`, (b) `INCLUDE (+ completed_at)`, (c) the proposed
-`tasks_overdue_idx` partial key index; confirm which plan actually wins and why.
+Soft delete plus the ten-org cap gives up hard-delete simplicity and unbounded membership; it bites when a customer needs more than ten orgs, which also invalidates `ROWS 10` (schema header, ADR 0016).
 
-### G3 — Trigram case-sensitivity: the critique's "sound" list may be over-claiming
-
-`similarity('Mobile','mobile')=1` proves pg_trgm lowercases trigrams, i.e. the GIN index is
-case-insensitive. The critique flags ILIKE-only as I-5, but its _sound_ items and the TECH
-DOC describe the index as simply "serving the title search". If the Phase 4 repository
-writes `lower(title) LIKE`, the index is bypassed (expression mismatch) and search degrades
-to seq scan at scale — a silent perf regression the critique's index analysis doesn't
-predict.
-**Evidence needed:** `enable_seqscan=off` plan comparison of `title ILIKE '%x%'` vs
-`lower(title) LIKE '%x%'` on a ≥100k-row scratch table; confirm which one the GIN admits.
-
-### G4 — `users.email` is self-updatable while invitations are email-keyed
-
-`users_update_self` lets a user change their own email (only the global unique constraint
-stops squatting a live one). Invitations are keyed by email and have **no FK to `users`**
-(deliberate, anti-enumeration). A user can change email to an address with a pending
-invitation in some org; whether the later acceptance binds to _them_ or to the invited
-address depends on the (unwritten) accept flow's user-resolution rule.
-**Evidence needed:** the Phase 4 accept contract (doesn't exist yet → check ADR 0007/0008
-text); a seeded scenario: user A changes email to B's invited address, acceptance runs,
-inspect `memberships.user_id`.
-
-### G5 — `ROWS 10` planner hint is wrong for multi-org power users
-
-`app.current_org_ids()` carries `ROWS 10` — true for the 1–3-org seed, false for a user in
-500 orgs; the planner's selectivity for every tenant predicate is then off by ~50×.
-The critique dropped this entirely.
-**Evidence needed:** seed one user into N=500 memberships on a scratch DB; EXPLAIN
-(ANALYZE) a tenant-scoped query with estimates vs actuals; check whether the hash-subplan
-cost or any tenant scan plan degrades measurably.
-
-### G6 — Unbounded JSONB in `activity_log.old_value/new_value`
-
-No size CHECK on either jsonb column; a field change with a 20,000-char `description`
-old/new value writes a ~40KB audit row. No cap means a bulk edit (or a bug that dumps the
-whole row into `new_value`) is a storage amplifier that the append-only retention policy
-then keeps forever (pairs with S-4 partitioning).
-**Evidence needed:** `pg_constraint` scan of `activity_log` for size constraints (expect
-none); the Zod action vocabulary validator (Phase 4, check whether it caps value sizes);
-a written value of `char_length(description)` through the trigger path.
-
-### G7 — Archived projects are never filtered anywhere
-
-`projects.archived_at` exists, `archiveProject` sets it, but no query surface in
-`schema.graphql` excludes archived projects (no `archived` filter input; `taskSummary`
-"across the caller's projects" presumably includes archived ones), and no index or partial
-predicate serves the live-vs-archived split.
-**Evidence needed:** grep `schema.graphql` for `archivedAt` usage in queries/filters;
-decide product semantics; then measure the cost of `WHERE projects.archived_at IS NULL`
-joins at 100× if the feature is kept.
-
-### G8 — `overdue` day-boundary correctness depends on server clock + org tz
-
-`app.org_today(org)` = `now() AT TIME ZONE org.tz` — correct by construction _if the server
-clock is right_; there is no per-tenant "today" caching and no boundary test in the schema
-artifact itself. At 100× a clock-skewed node makes "overdue" flip for an entire tenant for
-a window.
-**Evidence needed:** unit boundary tests for `org_today` (mocked `now()`, DST edges:
-tz where local 00:30 doesn't exist); check the seed's `organization_settings.timezone`
-values; confirm whether the doc's "test at the boundary" actually exists yet.
+Deferring partitioning gives up predictable vacuum and storage at 100×; it bites at the first 100× tenant (ADR 0014, FUTURE_WORK).

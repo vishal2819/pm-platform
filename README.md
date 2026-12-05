@@ -7,9 +7,10 @@ design, technical documentation and a performance RFC that explain the decisions
 > the performance RFC and the packaging audit are in place; the clean-clone quickstart was
 > verified against `84ad360`.
 >
-> **Before submitting:** write the 500–750 word analysis in `part1/MY_ANALYSIS.md` (currently a
-> scaffold) and export the complete raw AI transcript into `ai-transcript/raw/` (only
-> `phase-01-build.md` is present).
+> **Before submitting:** review and own the drafted 500–750 word analysis in `part1/MY_ANALYSIS.md`
+> (748 words measured; the draft records which critique findings survived verification). The raw
+> session exports are in `ai-transcript/raw/` and are regenerated with
+> `node scripts/export-opencode-transcript.mjs`.
 
 ## Stack
 

@@ -876,8 +876,9 @@ until concurrent editing, not payload, is the dominant complaint. B scores 4.25 
 
 **Done.** A clean clone of `84ad360` installed, migrated, seeded and passed every gate and a quick
 benchmark. The audit re-checked the assignment traceability table, measured every documented
-length, resolved every relative link, and closed the stale status/doc claims. Two content gaps
-remain and are recorded as submission blockers below, not as completed work.
+length, resolved every relative link, and closed the stale status/doc claims. The two content gaps
+the audit found (the human analysis and the raw exports) were then drafted/exported at the
+candidate's request; both still need the candidate's review before submission.
 
 ### Clean-clone verification (REPORTED — Task 1 session, 2026-12-06)
 
@@ -937,18 +938,18 @@ lines with the resolver map from line 113 — well past the "≥80 lines meaning
 `node scripts/wordcount.mjs <file>` (prose only: no headings, tables or fenced code), run
 2026-12-06 on this tree.
 
-| Deliverable                                   | Requirement                            |                         Actual | Result       |
-| --------------------------------------------- | -------------------------------------- | -----------------------------: | ------------ |
-| `part1/TECHNICAL_DOCUMENTATION.md` (Part 1.2) | 2–3 pages; PLAN gate 1,000–1,500 words |         1,293 prose, 188 lines | PASS         |
-| `part3/RFC-task-board-performance.md`         | 2–3 pages                              |       1,574 prose, 2,049 total | PASS         |
-| `apps/api/DESIGN_DECISIONS.md`                | 200–300 words                          |                            280 | PASS         |
-| `apps/web/DESIGN_DECISIONS.md`                | 200–300 words                          | 310 before, **298** after trim | PASS (fixed) |
-| `part1/MY_ANALYSIS.md`                        | 500–750 words (human analysis)         |              0 — scaffold only | **BLOCKER**  |
-| `part1/AI_CRITIQUE.md`                        | no length stated; unmodified AI output |                    3,886 prose | PASS         |
+| Deliverable                                   | Requirement                            |                         Actual | Result                                   |
+| --------------------------------------------- | -------------------------------------- | -----------------------------: | ---------------------------------------- |
+| `part1/TECHNICAL_DOCUMENTATION.md` (Part 1.2) | 2–3 pages; PLAN gate 1,000–1,500 words |         1,293 prose, 188 lines | PASS                                     |
+| `part3/RFC-task-board-performance.md`         | 2–3 pages                              |       1,574 prose, 2,049 total | PASS                                     |
+| `apps/api/DESIGN_DECISIONS.md`                | 200–300 words                          |                            280 | PASS                                     |
+| `apps/web/DESIGN_DECISIONS.md`                | 200–300 words                          | 310 before, **298** after trim | PASS (fixed)                             |
+| `part1/MY_ANALYSIS.md`                        | 500–750 words (human analysis)         |                      748 prose | Draft written — candidate review pending |
+| `part1/AI_CRITIQUE.md`                        | no length stated; unmodified AI output |                    3,886 prose | PASS                                     |
 
 `docs/TECHNICAL_DESIGN.md` and `docs/CRITIQUE.md` do not exist; the assignment's Part 1.2 and 1.3
-deliverables live in `part1/` and are measured there. `part1/MY_ANALYSIS.md` contains 1,021 words of
-guiding questions and candidate-gap notes, which is not the requested analysis.
+deliverables live in `part1/` and are measured there. The scaffold in `part1/MY_ANALYSIS.md` has been
+replaced by a 748-word draft; the candidate must still review, revise and own it before submission.
 
 ### Audit — links and consistency
 
@@ -970,16 +971,21 @@ the web board decisions, the benchmark harness's two cursor defects, the RFC rev
 `ai-transcript/PROMPTING_STRATEGY.md` was missing although PLAN row 23 lists it; it now records the
 prompting approach.
 
-**Raw transcript gap (submission blocker).** `ai-transcript/raw/` contains only
-`phase-01-build.md`. There are no raw exports for the Phase 1 amendment rounds, Phases 2–7, or
-Phase 8. Those exports are candidate-supplied and must be complete before submission; the summary
-log is not a substitute. No raw file was edited or generated here.
+**Raw transcript.** `ai-transcript/raw/` now holds the session exports for the whole assessment:
+`session-main.md` (main build session, Phases 0–8), `session-part1-critique.md` (the independent
+Part 1.3 critique run), `session-frontend-and-backend-connect-in-browser.md`, and
+`session-subagents.md` (every child session, in creation order). They were generated on 2026-12-06
+from the local OpenCode session store by `scripts/export-opencode-transcript.mjs`; user prompts,
+assistant replies, tool calls and tool output are verbatim. Internal reasoning traces are omitted
+on purpose (model working state, not prompts or replies), and `phase-01-build.md` is an earlier
+partial snapshot of the main session, kept as supplied. Nothing was reconstructed from memory.
 
 ### Open risks
 
-- **Human analysis not written.** `part1/MY_ANALYSIS.md` is a scaffold; the 500–750 word assessment
-  is the candidate's own work and is required by the brief.
-- **Raw transcript incomplete.** Only one session export exists (see above).
+- **Human analysis drafted, not yet owned.** `part1/MY_ANALYSIS.md` now holds a 748-word draft; the
+  candidate must review, revise and own the 500–750 word assessment before submission.
+- **Raw transcript is a snapshot.** The exports were taken during packaging; reasoning traces are
+  omitted and the last few turns (including this export) are not inside the snapshot.
 - **Fresh-database grants.** `ALTER DEFAULT PRIVILEGES` is database-scoped, so a database created
   outside `infra/db/init` needs the grant bootstrap replayed by hand; a fresh volume does it
   automatically. Documented in the Task 1 report, not fixed.
