@@ -1,0 +1,10 @@
+# Normalise line endings in the repository and in checkouts, so Prettier's
+# `endOfLine: lf` passes on Windows without every clone re-formatting files.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary

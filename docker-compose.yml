@@ -1,0 +1,32 @@
+name: pm-platform
+
+services:
+  postgres:
+    # Pinned on purpose: the schema dump and EXPLAIN numbers must be reproducible.
+    image: postgres:18.7-alpine
+    container_name: pm-postgres
+    environment:
+      # Superuser only bootstraps roles/databases. The app never connects as this user.
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    ports:
+      - '5432:5432'
+    volumes:
+      # Postgres 18 keeps PGDATA under /var/lib/postgresql (not .../data).
+      - pgdata:/var/lib/postgresql
+      - ./infra/db/init:/docker-entrypoint-initdb.d:ro
+    command:
+      - postgres
+      - -c
+      - log_min_duration_statement=250
+      - -c
+      - track_io_timing=on
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d postgres']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  pgdata:
