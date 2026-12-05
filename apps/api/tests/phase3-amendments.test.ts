@@ -369,6 +369,36 @@ describe('SEC-1: app.accept_invitation function', () => {
       }),
     ).rejects.toThrow();
   });
+
+  it('rejects token for non-existent user (wrong email)', async () => {
+    const [ownerA, memberA] = users as [string, string, string, string];
+    const { orgIds } = await createFixture(
+      ownerUrl,
+      ['Org Invite4'],
+      [
+        [
+          { userId: ownerA, role: 'owner' },
+          { userId: memberA, role: 'member' },
+        ],
+      ],
+    );
+    const orgId = orgIds[0]!;
+
+    // Create invitation for an email that has no user account
+    const invite = await createInvitation({
+      orgId,
+      email: 'nonexistent@example.com',
+      role: 'member',
+      invitedBy: ownerA,
+    });
+
+    // Accept should fail with uniform error (same as expired/already-accepted)
+    await expect(
+      asUser(app, memberA, async (client) => {
+        await client.query(`SELECT app.accept_invitation($1)`, [invite.tokenHash]);
+      }),
+    ).rejects.toThrow();
+  });
 });
 
 // ---------------------------------------------------------------------------
