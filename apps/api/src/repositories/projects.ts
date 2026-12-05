@@ -11,7 +11,12 @@ export interface ProjectRow extends Record<string, unknown> {
   archived_at: string | null;
   created_at: string;
   updated_at: string;
+  /** Exact DB text of the sort column, present only on keyset list rows. */
+  cursor_key?: string;
 }
+
+/** List row carrying the exact sort-key text used to sign the keyset cursor. */
+export type ProjectCursorRow = ProjectRow & { cursor_key: string };
 
 export interface ProjectCreateInput {
   name: string;
@@ -43,7 +48,7 @@ export class ProjectRepository extends BaseRepository {
     orgId: string,
     first = 50,
     after?: string,
-  ): Promise<ProjectRow[]> {
+  ): Promise<ProjectCursorRow[]> {
     const safeFirst = Math.min(Math.max(first, 1), 100);
     const fetchCount = safeFirst + 1;
 
@@ -54,7 +59,14 @@ export class ProjectRepository extends BaseRepository {
     if (after) {
       const cursor = this.decodeCursor(after);
       if (cursor) {
-        const keyset = this.buildKeysetWhere(cursor, 'created_at', 'id', paramIndex, 'ASC');
+        const keyset = this.buildKeysetWhere(
+          cursor,
+          'created_at',
+          'id',
+          paramIndex,
+          'ASC',
+          '::timestamptz',
+        );
         cursorSql = ` AND ${keyset.sql}`;
         params.push(...keyset.params);
         paramIndex = keyset.nextParamIndex;
@@ -62,7 +74,7 @@ export class ProjectRepository extends BaseRepository {
     }
 
     const sql = `
-      SELECT * FROM projects
+      SELECT *, created_at::text AS cursor_key FROM projects
       WHERE organization_id = $1
       ${cursorSql}
       ORDER BY created_at ASC, id ASC
@@ -70,7 +82,7 @@ export class ProjectRepository extends BaseRepository {
     `;
     params.push(fetchCount);
 
-    const result = await this.execute<ProjectRow>(client, sql, params);
+    const result = await this.execute<ProjectCursorRow>(client, sql, params);
     return result.rows;
   }
 

@@ -13,7 +13,8 @@ import type {
 } from '../repositories/index.js';
 import {
   enumToPriority,
-  type ActivityRow,
+  taskSortMode,
+  type ActivityCursorRow,
   type CommentRow,
   type LabelRow,
   type TaskFilter,
@@ -184,11 +185,15 @@ export class TaskService {
     }
 
     const filter = normalizeTaskFilter(args.filter);
+    const sortMode = taskSortMode(args.projectId ?? undefined, filter);
     if (args.after) {
-      decodeCursorStrict(args.after, 'task');
+      const cursor = decodeCursorStrict(args.after, 'task');
+      if (cursor && (cursor.mode ?? '') !== sortMode) {
+        throw invalidInput('Sort order changed; restart pagination');
+      }
     }
 
-    const { rows, sortMode } = await this.tasks.findMany(client, {
+    const { rows } = await this.tasks.findMany(client, {
       projectId: args.projectId ?? undefined,
       filter,
       first: cappedFirst,
@@ -197,18 +202,10 @@ export class TaskService {
 
     const hasNextPage = rows.length > cappedFirst;
     const nodes = hasNextPage ? rows.slice(0, cappedFirst) : rows;
-    const edges = nodes.map((node) => {
-      const primaryKey =
-        sortMode === 'position'
-          ? node.position
-          : sortMode === 'due_date'
-            ? (node.due_date ?? '')
-            : node.created_at;
-      return {
-        cursor: encodeCursor('task', primaryKey, node.id),
-        node,
-      };
-    });
+    const edges = nodes.map((node) => ({
+      cursor: encodeCursor('task', node.cursor_key, node.id, sortMode),
+      node,
+    }));
 
     return {
       edges,
@@ -531,7 +528,7 @@ export class TaskService {
     const hasNextPage = rows.length > cappedFirst;
     const nodes = hasNextPage ? rows.slice(0, cappedFirst) : rows;
     const edges = nodes.map((node) => ({
-      cursor: encodeCursor('comment', node.created_at, node.id),
+      cursor: encodeCursor('comment', node.cursor_key, node.id),
       node,
     }));
     return {
@@ -553,8 +550,8 @@ export class TaskService {
     const rows = await this.activity.findByTask(client, taskId, cappedFirst, after ?? undefined);
     const hasNextPage = rows.length > cappedFirst;
     const nodes = hasNextPage ? rows.slice(0, cappedFirst) : rows;
-    const edges = nodes.map((node: ActivityRow) => ({
-      cursor: encodeCursor('activity', node.created_at, node.id),
+    const edges = nodes.map((node: ActivityCursorRow) => ({
+      cursor: encodeCursor('activity', node.cursor_key, node.id),
       node,
     }));
     return {

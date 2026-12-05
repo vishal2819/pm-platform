@@ -9,7 +9,12 @@ export interface MembershipRow extends Record<string, unknown> {
   role: MembershipRole;
   created_at: string;
   updated_at: string;
+  /** Exact DB text of the sort column, present only on keyset list rows. */
+  cursor_key?: string;
 }
+
+/** List row carrying the exact sort-key text used to sign the keyset cursor. */
+export type MembershipCursorRow = MembershipRow & { cursor_key: string };
 
 export class MembershipRepository extends BaseRepository {
   async findByOrg(
@@ -17,7 +22,7 @@ export class MembershipRepository extends BaseRepository {
     orgId: string,
     first = 50,
     after?: string,
-  ): Promise<MembershipRow[]> {
+  ): Promise<MembershipCursorRow[]> {
     const safeFirst = Math.min(Math.max(first, 1), 100);
     const fetchCount = safeFirst + 1;
 
@@ -28,7 +33,14 @@ export class MembershipRepository extends BaseRepository {
     if (after) {
       const cursor = this.decodeCursor(after);
       if (cursor) {
-        const keyset = this.buildKeysetWhere(cursor, 'created_at', 'user_id', paramIndex, 'ASC');
+        const keyset = this.buildKeysetWhere(
+          cursor,
+          'created_at',
+          'user_id',
+          paramIndex,
+          'ASC',
+          '::timestamptz',
+        );
         cursorSql = ` AND ${keyset.sql}`;
         params.push(...keyset.params);
         paramIndex = keyset.nextParamIndex;
@@ -36,7 +48,7 @@ export class MembershipRepository extends BaseRepository {
     }
 
     const sql = `
-      SELECT * FROM memberships
+      SELECT *, created_at::text AS cursor_key FROM memberships
       WHERE organization_id = $1
       ${cursorSql}
       ORDER BY created_at ASC, user_id ASC
@@ -44,7 +56,7 @@ export class MembershipRepository extends BaseRepository {
     `;
     params.push(fetchCount);
 
-    const result = await this.execute<MembershipRow>(client, sql, params);
+    const result = await this.execute<MembershipCursorRow>(client, sql, params);
     return result.rows;
   }
 

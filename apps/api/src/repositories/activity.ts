@@ -11,7 +11,12 @@ export interface ActivityRow extends Record<string, unknown> {
   old_value: unknown;
   new_value: unknown;
   created_at: string;
+  /** Exact DB text of the sort column, present only on keyset list rows. */
+  cursor_key?: string;
 }
+
+/** List row carrying the exact sort-key text used to sign the keyset cursor. */
+export type ActivityCursorRow = ActivityRow & { cursor_key: string };
 
 export class ActivityRepository extends BaseRepository {
   async findByTask(
@@ -19,7 +24,7 @@ export class ActivityRepository extends BaseRepository {
     taskId: string,
     first = 50,
     after?: string,
-  ): Promise<ActivityRow[]> {
+  ): Promise<ActivityCursorRow[]> {
     const safeFirst = Math.min(Math.max(first, 1), 100);
     const fetchCount = safeFirst + 1;
 
@@ -30,7 +35,14 @@ export class ActivityRepository extends BaseRepository {
     if (after) {
       const cursor = this.decodeCursor(after);
       if (cursor) {
-        const keyset = this.buildKeysetWhere(cursor, 'created_at', 'id', paramIndex, 'DESC');
+        const keyset = this.buildKeysetWhere(
+          cursor,
+          'created_at',
+          'id',
+          paramIndex,
+          'DESC',
+          '::timestamptz',
+        );
         cursorSql = ` AND ${keyset.sql}`;
         params.push(...keyset.params);
         paramIndex = keyset.nextParamIndex;
@@ -38,7 +50,7 @@ export class ActivityRepository extends BaseRepository {
     }
 
     const sql = `
-      SELECT * FROM activity_log
+      SELECT *, created_at::text AS cursor_key FROM activity_log
       WHERE task_id = $1
       ${cursorSql}
       ORDER BY created_at DESC, id DESC
@@ -46,7 +58,7 @@ export class ActivityRepository extends BaseRepository {
     `;
     params.push(fetchCount);
 
-    const result = await this.execute<ActivityRow>(client, sql, params);
+    const result = await this.execute<ActivityCursorRow>(client, sql, params);
     return result.rows;
   }
 

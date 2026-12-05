@@ -30,6 +30,16 @@ function withVersion(cursor: string, version: string): string {
   return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
 }
 
+/** Rewrites `m` without re-signing, to prove the sort mode is HMAC-bound. */
+function withMode(cursor: string, mode: string | undefined): string {
+  const payload = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as {
+    m?: string;
+  };
+  if (mode === undefined) delete payload.m;
+  else payload.m = mode;
+  return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+}
+
 function expectInvalidInput(fn: () => unknown): void {
   try {
     fn();
@@ -45,7 +55,7 @@ describe('cursor codec', () => {
   it('round-trips kind, primary key and id', () => {
     const cursor = encodeCursor('task', '000001', ID);
     expect(decodeCursor(cursor)).toEqual({
-      version: '1',
+      version: '2',
       kind: 'task',
       primaryKey: '000001',
       id: ID,
@@ -58,10 +68,25 @@ describe('cursor codec', () => {
     expectInvalidInput(() => decodeCursorStrict(tampered, 'task'));
   });
 
+  it('binds the sort mode to the signature', () => {
+    const cursor = encodeCursor('task', '000001', ID, 'position');
+    expect(decodeCursor(cursor)?.mode).toBe('position');
+    // Stripping or flipping `m` without re-signing must fail verification.
+    expect(decodeCursor(withMode(cursor, undefined))).toBeNull();
+    expect(decodeCursor(withMode(cursor, 'due_date'))).toBeNull();
+    expectInvalidInput(() => decodeCursorStrict(withMode(cursor, 'due_date'), 'task'));
+  });
+
   it('rejects an unknown version', () => {
-    const wrongVersion = withVersion(encodeCursor('task', '000001', ID), '2');
+    const wrongVersion = withVersion(encodeCursor('task', '000001', ID), '3');
     expect(decodeCursor(wrongVersion)).toBeNull();
     expectInvalidInput(() => decodeCursorStrict(wrongVersion, 'task'));
+  });
+
+  it('rejects a version-1 cursor left over from the pre-sort-mode build', () => {
+    const legacy = withVersion(encodeCursor('task', '000001', ID, 'position'), '1');
+    expect(decodeCursor(legacy)).toBeNull();
+    expectInvalidInput(() => decodeCursorStrict(legacy, 'task'));
   });
 
   it('rejects a cursor used for the wrong connection kind', () => {
@@ -153,7 +178,7 @@ describe('cursor replay across tenants', () => {
     // The project itself is invisible to Org A, so the resolver must reject before cursors matter.
     expect(errorCode(first.body)).toBe('NOT_FOUND');
 
-    const ownCursor = encodeCursor('task', '000001', taskA);
+    const ownCursor = encodeCursor('task', '000001', taskA, 'position');
     const replay = await postGraphQL(
       baseUrl,
       `{ tasks(projectId: "${projectB}", filter: { statusIds: ["${statusB}"] }, after: "${ownCursor}") {
@@ -165,7 +190,7 @@ describe('cursor replay across tenants', () => {
   });
 
   it('an Org A cursor used by an Org B user returns only Org B rows', async () => {
-    const cursorA = encodeCursor('task', '000001', taskA);
+    const cursorA = encodeCursor('task', '000001', taskA, 'position');
     const { body } = await postGraphQL(
       baseUrl,
       `{ tasks(projectId: "${projectB}", filter: { statusIds: ["${statusB}"] }, after: "${cursorA}") {
@@ -182,7 +207,7 @@ describe('cursor replay across tenants', () => {
   });
 
   it('a tampered cursor is rejected by the real HTTP pipeline with INVALID_INPUT', async () => {
-    const cursor = encodeCursor('task', '000001', taskA);
+    const cursor = encodeCursor('task', '000001', taskA, 'created_at');
     const { body } = await postGraphQL(
       baseUrl,
       `{ tasks(projectId: "${projectB}", after: "${tamperSignature(cursor)}") { edges { node { id } } } }`,

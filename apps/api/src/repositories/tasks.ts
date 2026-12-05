@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import type { KeysetParamCast } from '../lib/cursor.js';
 import { conflict, notFound } from '../lib/errors.js';
 import { BaseRepository, type TaskFilter } from './base.js';
 
@@ -19,7 +20,51 @@ export interface TaskRow extends Record<string, unknown> {
   deleted_at: string | null;
   created_at: string;
   updated_at: string;
+  /** Exact DB text of the active sort column, present only on keyset list rows. */
+  cursor_key?: string;
 }
+
+/** List row carrying the exact sort-key text used to sign the keyset cursor. */
+export type TaskCursorRow = TaskRow & { cursor_key: string };
+
+export type TaskSortMode = 'created_at' | 'due_date' | 'position';
+
+/** Single source of truth for which column orders a task list. */
+export function taskSortMode(projectId: string | undefined, filter: TaskFilter): TaskSortMode {
+  if (filter.overdue) return 'due_date';
+  if (projectId && filter.statusIds?.length === 1) return 'position';
+  return 'created_at';
+}
+
+interface TaskSortSpec {
+  primaryColumn: string;
+  orderBy: string;
+  cursorKeyExpr: string;
+  primaryParamCast: KeysetParamCast;
+}
+
+const TASK_SORT_SPECS: Record<TaskSortMode, TaskSortSpec> = {
+  created_at: {
+    primaryColumn: 't.created_at',
+    orderBy: 't.created_at ASC, t.id ASC',
+    // Exact text form of the sort key: pg would hand back a JS Date for timestamptz/date and
+    // truncate microseconds, so the cursor must be signed from the DB's own text.
+    cursorKeyExpr: 't.created_at::text',
+    primaryParamCast: '::timestamptz',
+  },
+  due_date: {
+    primaryColumn: 't.due_date',
+    orderBy: 't.due_date ASC, t.id ASC',
+    cursorKeyExpr: 't.due_date::text',
+    primaryParamCast: '::date',
+  },
+  position: {
+    primaryColumn: 't.position',
+    orderBy: 't.position ASC, t.id ASC',
+    cursorKeyExpr: 't.position',
+    primaryParamCast: '',
+  },
+};
 
 export interface TaskCreateInput {
   projectId: string;
@@ -215,7 +260,7 @@ export class TaskRepository extends BaseRepository {
       first?: number;
       after?: string;
     },
-  ): Promise<{ rows: TaskRow[]; sortMode: 'position' | 'due_date' | 'created_at' }> {
+  ): Promise<{ rows: TaskCursorRow[] }> {
     const { projectId, filter = {}, first = 50, after } = options;
     const safeFirst = Math.min(Math.max(first, 1), 100);
     const fetchCount = safeFirst + 1;
@@ -225,26 +270,22 @@ export class TaskRepository extends BaseRepository {
       filter,
     });
 
-    let sortMode: 'position' | 'due_date' | 'created_at' = 'created_at';
-    let primaryColumn = 't.created_at';
-    let orderBy = 't.created_at ASC, t.id ASC';
-
-    if (filter.overdue) {
-      sortMode = 'due_date';
-      primaryColumn = 't.due_date';
-      orderBy = 't.due_date ASC, t.id ASC';
-    } else if (projectId && filter.statusIds?.length === 1) {
-      sortMode = 'position';
-      primaryColumn = 't.position';
-      orderBy = 't.position ASC, t.id ASC';
-    }
+    const sortSpec = TASK_SORT_SPECS[taskSortMode(projectId, filter)];
+    const { primaryColumn, orderBy, cursorKeyExpr, primaryParamCast } = sortSpec;
 
     let paramIndex = nextParamIndex;
     let cursorSql = '';
     if (after) {
       const cursor = this.decodeCursor(after);
       if (cursor) {
-        const keyset = this.buildKeysetWhere(cursor, primaryColumn, 't.id', paramIndex, 'ASC');
+        const keyset = this.buildKeysetWhere(
+          cursor,
+          primaryColumn,
+          't.id',
+          paramIndex,
+          'ASC',
+          primaryParamCast,
+        );
         cursorSql = ` AND ${keyset.sql}`;
         params.push(...keyset.params);
         paramIndex = keyset.nextParamIndex;
@@ -253,7 +294,7 @@ export class TaskRepository extends BaseRepository {
 
     const sql = `
       ${cteSql}
-      SELECT t.* FROM tasks t
+      SELECT t.*, ${cursorKeyExpr} AS cursor_key FROM tasks t
       WHERE ${whereSql}
       ${cursorSql}
       ORDER BY ${orderBy}
@@ -261,8 +302,8 @@ export class TaskRepository extends BaseRepository {
     `;
     params.push(fetchCount);
 
-    const result = await this.execute<TaskRow>(client, sql, params);
-    return { rows: result.rows, sortMode };
+    const result = await this.execute<TaskCursorRow>(client, sql, params);
+    return { rows: result.rows };
   }
 
   /** Count tasks matching filter for lazy `totalCount`. */

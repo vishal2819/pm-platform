@@ -145,7 +145,7 @@ export class OrgService {
     const hasNextPage = rows.length > cappedFirst;
     const nodes = hasNextPage ? rows.slice(0, cappedFirst) : rows;
     const edges = nodes.map((node) => ({
-      cursor: encodeCursor('membership', node.created_at, node.user_id),
+      cursor: encodeCursor('membership', node.cursor_key, node.user_id),
       node,
     }));
 
@@ -194,7 +194,7 @@ export class OrgService {
     const hasNextPage = rows.length > cappedFirst;
     const nodes = hasNextPage ? rows.slice(0, cappedFirst) : rows;
     const edges = nodes.map((node) => ({
-      cursor: encodeCursor('project', node.created_at, node.id),
+      cursor: encodeCursor('project', node.cursor_key, node.id),
       node,
     }));
 

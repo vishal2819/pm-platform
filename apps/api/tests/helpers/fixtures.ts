@@ -51,13 +51,15 @@ export interface TaskSeed {
   assigneeId?: string | null;
   position?: string;
   dueDate?: string | null;
+  /** Explicit `timestamptz` text, for pagination tests that need microsecond order. */
+  createdAt?: string;
 }
 
 export async function createTask(pool: Pool, task: TaskSeed): Promise<string> {
   const row = await pool.query<{ id: string }>(
     `INSERT INTO tasks
-       (organization_id, project_id, status_id, title, created_by, assignee_id, position, due_date)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       (organization_id, project_id, status_id, title, created_by, assignee_id, position, due_date, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9::timestamptz, now()))
      RETURNING id`,
     [
       task.orgId,
@@ -68,6 +70,7 @@ export async function createTask(pool: Pool, task: TaskSeed): Promise<string> {
       task.assigneeId ?? null,
       task.position ?? '000001',
       task.dueDate ?? null,
+      task.createdAt ?? null,
     ],
   );
   return row.rows[0]!.id;

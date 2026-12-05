@@ -5,6 +5,7 @@ import {
   encodeCursor,
   type CursorKind,
   type DecodedCursor,
+  type KeysetParamCast,
 } from '../lib/cursor.js';
 
 /**
@@ -31,8 +32,8 @@ export abstract class BaseRepository {
     return result.rows[0] ?? null;
   }
 
-  protected encodeCursor(kind: CursorKind, primaryKey: string, id: string): string {
-    return encodeCursor(kind, primaryKey, id);
+  protected encodeCursor(kind: CursorKind, primaryKey: string, id: string, mode?: string): string {
+    return encodeCursor(kind, primaryKey, id, mode);
   }
 
   protected decodeCursor(cursor: string | null | undefined): DecodedCursor | null {
@@ -45,8 +46,16 @@ export abstract class BaseRepository {
     idColumn = 'id',
     startParamIndex = 1,
     direction: 'ASC' | 'DESC' = 'ASC',
+    primaryParamCast: KeysetParamCast = '',
   ): { sql: string; params: string[]; nextParamIndex: number } {
-    return buildKeysetWhere(cursor, primaryColumn, idColumn, startParamIndex, direction);
+    return buildKeysetWhere(
+      cursor,
+      primaryColumn,
+      idColumn,
+      startParamIndex,
+      direction,
+      primaryParamCast,
+    );
   }
 }
 

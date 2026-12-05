@@ -10,7 +10,12 @@ export interface CommentRow extends Record<string, unknown> {
   deleted_at: string | null;
   created_at: string;
   updated_at: string;
+  /** Exact DB text of the sort column, present only on keyset list rows. */
+  cursor_key?: string;
 }
+
+/** List row carrying the exact sort-key text used to sign the keyset cursor. */
+export type CommentCursorRow = CommentRow & { cursor_key: string };
 
 export interface CommentCreateInput {
   taskId: string;
@@ -34,7 +39,7 @@ export class CommentRepository extends BaseRepository {
     taskId: string,
     first = 50,
     after?: string,
-  ): Promise<CommentRow[]> {
+  ): Promise<CommentCursorRow[]> {
     const safeFirst = Math.min(Math.max(first, 1), 100);
     const fetchCount = safeFirst + 1;
 
@@ -45,7 +50,14 @@ export class CommentRepository extends BaseRepository {
     if (after) {
       const cursor = this.decodeCursor(after);
       if (cursor) {
-        const keyset = this.buildKeysetWhere(cursor, 'created_at', 'id', paramIndex, 'DESC');
+        const keyset = this.buildKeysetWhere(
+          cursor,
+          'created_at',
+          'id',
+          paramIndex,
+          'DESC',
+          '::timestamptz',
+        );
         cursorSql = ` AND ${keyset.sql}`;
         params.push(...keyset.params);
         paramIndex = keyset.nextParamIndex;
@@ -53,7 +65,7 @@ export class CommentRepository extends BaseRepository {
     }
 
     const sql = `
-      SELECT * FROM comments
+      SELECT *, created_at::text AS cursor_key FROM comments
       WHERE task_id = $1 AND deleted_at IS NULL
       ${cursorSql}
       ORDER BY created_at DESC, id DESC
@@ -61,7 +73,7 @@ export class CommentRepository extends BaseRepository {
     `;
     params.push(fetchCount);
 
-    const result = await this.execute<CommentRow>(client, sql, params);
+    const result = await this.execute<CommentCursorRow>(client, sql, params);
     return result.rows;
   }
 

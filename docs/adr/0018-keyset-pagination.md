@@ -67,8 +67,10 @@ cursor** (format and integrity in ADR 0019).
 - **Cost:** no arbitrary page jump and no "page N of M". The UI can only load the next page; a
   real page-number control would need an offset endpoint or a snapshot.
 - **Cost:** a cursor is only valid for the sort mode, direction and filters that produced it.
-  Changing a board filter restarts pagination from the first page — accepted, because the
-  result set changed.
+  Task cursors are mode-tagged (`created_at`, `due_date` or `position`) inside the signed payload,
+  so replaying one under a different ordering returns `INVALID_INPUT` instead of a silently wrong
+  page. Changing other filters within the same mode still restarts pagination from the first page
+  by convention — accepted, because the result set changed.
 - **Cost:** a cursor carries a position, not an authorization claim. Replaying one against a
   different tenant cannot leak rows — RLS still scopes the query — but it can produce a
   nonsensical starting position. Cursors are never a capability.
