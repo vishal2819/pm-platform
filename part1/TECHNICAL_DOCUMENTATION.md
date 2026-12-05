@@ -1,9 +1,9 @@
 # Part 1.2 — Technical Documentation
 
 Inputs: `part1/schema.sql`, `part1/schema.graphql` and `docs/adr/`. EXPLAIN evidence in
-`docs/benchmarks/explain/` (seeded `pm`, 2,400 tasks) and `pm_bench` (240,000 tasks,
-ILLUSTRATIVE volume, MEASURED timings; `postgres:18.7-alpine` via docker compose, this
-machine, 2026-12-05).
+`docs/benchmarks/explain/` (seeded `pm`, 2,400 tasks; `pm_bench` 249,949 tasks across
+27 orgs / 152 projects, skewed distribution, `postgres:18.7-alpine` via Docker Compose,
+this machine, 2026-12-05). Full query patterns in `docs/QUERY_PATTERNS.md`.
 
 ## 1. Data model: rationale and entity relationships
 
@@ -15,18 +15,22 @@ exists once and can sit in several organizations through `memberships`, which is
 "my tasks across projects" a single `WHERE assignee_id = <me>` rather than a per-org join.
 Projects own their statuses (ADR 0010), so a board column is data, not code: the fixed
 `StatusCategory` enum keeps analytics stable while display names stay per-project. Tasks
-carry a fractional text `position` (ADR 0011) so a drag-drop is a single row update, and
-labels are an organization-scoped join table (ADR 0013) because they must filter tasks across
-projects. `activity_log` is append-only with a nullable `task_id` (ADR 0014), so deleting a
-task never erases who did what. IDs are UUIDv7 (ADR 0009): time-ordered, so freshly
+carry a fractional text `position` with `COLLATE "C"` (ADR 0011) so a drag-and-drop
+writes one task row (plus an activity row) in one transaction; the `C` collation is set
+on the column so every index and comparison inherits it without a per-query override.
+Labels are an organization-scoped join table (ADR 0013) so they filter tasks across
+projects. `activity_log` is append-only with a nullable `task_id` (ADR 0014), so deleting
+a task never erases who did what. IDs are UUIDv7 (ADR 0009): time-ordered, so freshly
 created tasks cluster in the same heap pages and in the same index ranges.
+`organization_settings` has a 1:1 relationship with each organization (one settings row
+per tenant, created atomically by `app.create_organization`).
 
 ```mermaid
 erDiagram
   organizations ||--o{ memberships : has
   users ||--o{ memberships : has
   organizations ||--o{ projects : has
-  organizations ||--o{ organization_settings : has
+  organizations ||--|| organization_settings : "has 1:1"
   organizations ||--o{ labels : has
   organizations ||--o{ invitations : has
   projects ||--o{ project_statuses : has
@@ -42,99 +46,91 @@ erDiagram
 
 ## 2. Query patterns for common operations
 
-All statements are what the Phase 4 repositories will run: parameterized, `deleted_at IS
-NULL` scoped, and inside a transaction that has called
-`SELECT set_config('app.current_user_id', $1, true)` so RLS applies.
+Full SQL for all patterns lives in `docs/QUERY_PATTERNS.md`. Two queries are shown here
+because their structure directly motivates the index decisions in §3.
 
-**Overdue tasks assigned to me, across every project.** RLS already limits the scan to my
-organizations; `overdue` means `due_date < today` in the organization timezone (ADR 0015),
-which in the repository becomes the session's date, and it implies a non-null due date:
+**Overdue tasks assigned to me, across every project.** RLS limits the scan to my
+organizations; "overdue" means `due_date < org_today AND completed_at IS NULL` (ADR 0015).
+A completed-but-past-due task is not overdue. `org_today` is `(now() AT TIME ZONE
+org.timezone)::date`, derived once per organization from `organization_settings.timezone`
+and passed as a bind parameter `:today` so the index sees a constant, not a per-row
+function call. Cross-org queries at a timezone boundary need a per-org `today` — two orgs
+20 hours apart can disagree on the calendar date (see `tests/phase2-amendments.test.ts`).
 
 ```sql
-SELECT t.id, t.title, t.due_date, t.project_id, t.status_id, t.position
+SELECT t.id, t.title, t.due_date, t.project_id, t.status_id
 FROM tasks t
-WHERE t.deleted_at IS NULL
-  AND t.assignee_id = app.current_user_id()
-  AND t.due_date IS NOT NULL
-  AND t.due_date < :today
+WHERE t.deleted_at   IS NULL
+  AND t.completed_at IS NULL
+  AND t.assignee_id  = app.current_user_id()
+  AND t.due_date     IS NOT NULL
+  AND t.due_date     < :today          -- :today = app.org_today($orgId)
 ORDER BY t.due_date, t.id
 LIMIT :first;
 ```
 
-**Board, one column, keyset pagination.** The first page orders by the fractional rank in
-the `C` collation with `id` as tiebreak; subsequent pages carry the last row's
-`(position, id)` in the HMAC-signed cursor and use row-value comparison, which the unique
-index `tasks_column_position_uq` answers directly:
+**Board, one column, keyset pagination.** The first page orders by the fractional rank;
+subsequent pages carry the last row's `(position, id)` in the HMAC-signed cursor and use
+row-value comparison, which the unique index answers directly:
 
 ```sql
 -- page 1
 SELECT t.id, t.title, t.position, t.version
 FROM tasks t
 WHERE t.project_id = :p AND t.status_id = :s AND t.deleted_at IS NULL
-ORDER BY t.position COLLATE "C", t.id
-LIMIT :first; -- first <= 100, fetch one extra to compute hasNextPage
+ORDER BY t.position, t.id
+LIMIT :first;
 
--- page N (cursor decodes to :pos, :id)
+-- page N (cursor decoded to :pos, :id)
 SELECT t.id, t.title, t.position, t.version
 FROM tasks t
 WHERE t.project_id = :p AND t.status_id = :s AND t.deleted_at IS NULL
   AND (t.position, t.id) > (:pos, :id)
-ORDER BY t.position COLLATE "C", t.id
-LIMIT :first;
-```
-
-**`taskSummary`.** One index-only pass per aggregate over `tasks_summary_idx`; the
-service composes status, priority, assignee and overdue counts, returning `null` buckets
-for empty groups so the board's stat strip is stable:
-
-```sql
-SELECT status_id, count(*) FROM tasks
-WHERE project_id = :p AND deleted_at IS NULL GROUP BY status_id;
--- same shape for priority / assignee_id / count(*) with due_date < :today
-```
-
-**Task activity feed.** Keyset over the `(organization_id, task_id, created_at DESC,
-id DESC)` index; `task` may be null when the task was hard-deleted — the row is the audit
-record (ADR 0014):
-
-```sql
-SELECT a.id, a.action, a.field, a.old_value, a.new_value, a.created_at
-FROM activity_log a
-WHERE a.task_id = :taskId
-  AND (a.created_at, a.id) < (:lastCreated, :lastId)
-ORDER BY a.created_at DESC, a.id DESC
+ORDER BY t.position, t.id
 LIMIT :first;
 ```
 
 ## 3. Indexing strategy and performance
 
-`tasks` carries seven purpose-built indexes plus a partial trigram index for search:
+`tasks` carries six purpose-built indexes plus a partial trigram index for search:
 
-| Index                                                                                | Serves                                    |
-| ------------------------------------------------------------------------------------ | ----------------------------------------- |
-| `tasks_pkey` (id)                                                                    | task fetches, activity/comment FK lookups |
-| `tasks_column_position_uq` (project, status, position) partial                       | board column pages, rank uniqueness       |
-| `tasks_board_idx` (org, project, status, position, id) partial                       | board with the tenant leading the key     |
-| `tasks_summary_idx` (org, project) INCLUDE (status, priority, assignee, due) partial | the `taskSummary` aggregates, index-only  |
-| `tasks_assignee_due_idx` (org, assignee, due) partial, assignee non-null             | "my overdue" and per-assignee buckets     |
-| `tasks_title_trgm_idx` (GIN trigrams) partial                                        | the 2–100-char title search               |
-| `memberships_user_org_idx` (user, org)                                               | `app.current_org_ids()`                   |
+| Index                                                                                | Serves                                       |
+| ------------------------------------------------------------------------------------ | -------------------------------------------- |
+| `tasks_pkey` (id)                                                                    | task fetches, activity/comment FK lookups    |
+| `tasks_column_position_uq` (project, status, position COLLATE "C") partial           | board column pages, rank uniqueness          |
+| `tasks_summary_idx` (org, project) INCLUDE (status, priority, assignee, due) partial | `taskSummary` aggregates, index-only         |
+| `tasks_assignee_due_idx` (org, assignee, due) partial — also excludes `completed_at` | "my overdue" and per-assignee overdue counts |
+| `tasks_title_trgm_idx` (GIN trigrams) partial                                        | 2–100-char title search                      |
+| `memberships_user_org_idx` (user, org)                                               | `app.current_org_ids()`                      |
 
-What EXPLAIN (ANALYZE, BUFFERS) shows (full plans in `docs/benchmarks/explain/`,
-MEASURED on this machine, environment-scoped): on the seeded 2,400-task database every
-pattern is index-driven — board page 4.5 ms cold / 0.2 ms warm, my-overdue 4.6 ms,
-summary 0.3–1.7 ms each as index-only scans with zero heap fetches, plain fetch 0.5 ms.
-At the 240k-task ILLUSTRATIVE volume the board query (2.9 ms) and my-overdue query
-(29 ms for a top-100 over 8,000 matches) stay index-driven, and the plain fetch is 1.0 ms.
-The summary aggregates switch to a sequential scan (38–54 ms): with one project holding
-the whole table, scanning it once is cheaper than two hundred thousand index-only
-visits, and the planner says so. That is expected planner behaviour, not a bug — the
-summary index still pays whenever the project is a small slice of the table, which is the
-normal multi-tenant shape — and at 240k a full scan is 6,000 buffer reads, i.e. still
-sub-100 ms, which is why Part 3 proposes materialization rather than more indexes.
-One honest gap: the planner estimates `deleted_at IS NULL` at the default 0.5 selectivity
-(120,000 of 240,000 rows), so cost figures on the scratch table are approximate until
-extended statistics land.
+`tasks_board_idx` (org, project, status, position, id) was dropped: after running ANALYZE
+and re-measuring on `pm_bench`, `pg_stat_user_indexes` shows `idx_scan = 0` on that index
+across all board queries. The planner uses `tasks_column_position_uq` instead; the tenant
+filter is applied as an RLS check, not an index leading key. Carrying the larger index
+costs write amplification with no plan benefit (noted in ADR 0011).
+
+**What EXPLAIN (ANALYZE, BUFFERS) shows** (full plans in `docs/benchmarks/explain/`,
+MEASURED on this machine, environment-scoped; VACUUM ANALYZE run before every series):
+
+Seeded `pm` (2,400 tasks): every pattern is index-driven — board page 4.5 ms cold /
+0.2 ms warm on `tasks_column_position_uq`; my-overdue 4.6 ms on `tasks_assignee_due_idx`;
+summary 0.3–1.7 ms each as index-only scans with zero heap fetches; plain fetch 0.5 ms.
+
+Bench `pm_bench` (249,949 tasks, 27 orgs, 152 projects, skewed — 100k in one project,
+30k in another, the rest spread across 150 smaller projects): board page 1 cold 14.8 ms /
+warm 0.33 ms (100k-task column); overdue 9.5 ms for top-100 over 15,893 matches (with
+`:today` as a bind parameter; correlated subquery form is 508 ms — a known Phase 4
+concern); summary aggregates are index-only at 23–47 ms (100k project); activity feed
+1.5 ms; plain fetch 0.29 ms.
+
+The overdue count in `taskSummary` does a Seq Scan at 100k scale (47 ms): with one
+project holding 40% of the table, a single sequential pass is cheaper than 100k
+index-only visits. This is expected planner behaviour, not a bug — the summary index
+still pays whenever the project is a small slice of the table, which is the normal
+multi-tenant shape.
+
+**SubPlan membership**: `app.current_org_ids()` runs as a hashed SubPlan with `loops=1`
+in every plan — once per statement, never per row. This confirms assumption A3 and ADR 0004. No plan contradicts either.
 
 ## 4. Multi-tenancy isolation
 
@@ -159,8 +155,8 @@ new indexes (`CREATE INDEX CONCURRENTLY` outside the transaction when the table 
 new enum values; they never rename or drop what live code reads. **Contract** migrations
 remove the old path and run after every replica has moved on, in a separate numbered
 file, weeks later if needed. **Backfills** are idempotent keyset loops
-(`WHERE (id) > :last ORDER BY id LIMIT 10000`, one transaction per batch) so they resume from
-any point and can coexist with writes. Because there are no down migrations,
+(`WHERE (id) > :last ORDER BY id LIMIT 10000`, one transaction per batch) so they resume
+from any point and can coexist with writes. Because there are no down migrations,
 rollback is either a **forward fix** — a new migration that undoes the semantics — or a
 **restore** from the pre-migration backup; the checksum gate refuses to apply a file that
 differs from the one the database already recorded, so a hand-edited "fix" cannot silently
@@ -169,15 +165,12 @@ schema drift fails a gate instead of surfacing in production.
 
 ## Known limitations and next steps
 
-- `taskSummary` is a sequential scan at single-tenant scale; Part 3 evaluates a
-  per-project materialized counter versus the status quo, decided against Phase 6
-  numbers, not intuition.
-- Planner statistics undercost `deleted_at IS NULL`; extended statistics
-  (`CREATE STATISTICS … dependencies`) are a Phase 6 candidate.
-- The 240k-row scratch set is ILLUSTRATIVE volume with MEASURED timings on one machine;
+- `taskSummary` overdue count is a sequential scan at single-tenant scale. The status-quo
+  is sub-50 ms up to 100k tasks; the Phase 6 benchmark decides whether a materialized
+  counter is warranted.
+- The overdue query requires `:today` passed as a bind parameter. A correlated
+  `organization_settings` subquery degrades to per-row execution (508 ms on 15k rows).
+  Phase 4 repositories resolve `app.org_today($orgId)` before the query.
+- The 249k-row bench set is ILLUSTRATIVE volume with MEASURED timings on one machine;
   the repeatable benchmark harness arrives in Phase 6.
-- No schema change was required by this evidence: no plan contradicted ADR 0004 or A3,
-  so nothing was silently altered.
-
-_Prose word count: 1,050 — `node scripts/wordcount.mjs part1/TECHNICAL_DOCUMENTATION.md`
-reports 1,080 including this note; both figures are inside the 1,000–1,500 requirement._
+- No schema change was required by this evidence: no plan contradicted ADR 0004 or A3.

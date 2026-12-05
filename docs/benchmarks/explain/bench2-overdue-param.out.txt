@@ -1,0 +1,34 @@
+BEGIN
+              set_config              
+--------------------------------------
+ 01a245f1-e318-7f26-8f87-98d0906f3e26
+(1 row)
+
+                                                                                    QUERY PLAN                                                                                    
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=8258.47..8258.72 rows=100 width=62) (actual time=9.514..9.524 rows=100.00 loops=1)
+   Buffers: shared hit=2225
+   ->  Sort  (cost=8258.47..8271.03 rows=5025 width=62) (actual time=9.512..9.517 rows=100.00 loops=1)
+         Sort Key: t.due_date, t.id
+         Sort Method: top-N heapsort  Memory: 46kB
+         Buffers: shared hit=2225
+         ->  Bitmap Heap Scan on tasks t  (cost=239.69..8066.42 rows=5025 width=62) (actual time=1.699..7.284 rows=15893.00 loops=1)
+               Recheck Cond: ((assignee_id = app.current_user_id()) AND (due_date IS NOT NULL) AND (due_date < CURRENT_DATE) AND (deleted_at IS NULL) AND (completed_at IS NULL))
+               Filter: (ANY (organization_id = (hashed SubPlan 1).col1))
+               Heap Blocks: exact=2071
+               Buffers: shared hit=2219
+               ->  Bitmap Index Scan on tasks_assignee_due_idx  (cost=0.00..238.09 rows=10050 width=0) (actual time=0.861..0.861 rows=15893.00 loops=1)
+                     Index Cond: ((assignee_id = app.current_user_id()) AND (due_date IS NOT NULL) AND (due_date < CURRENT_DATE))
+                     Index Searches: 25
+                     Buffers: shared hit=80
+               SubPlan 1
+                 ->  ProjectSet  (cost=0.00..0.32 rows=10 width=16) (actual time=0.620..0.629 rows=1.00 loops=1)
+                       Buffers: shared hit=68
+                       ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.000..0.001 rows=1.00 loops=1)
+ Planning:
+   Buffers: shared hit=277
+ Planning Time: 2.378 ms
+ Execution Time: 9.649 ms
+(23 rows)
+
+ROLLBACK

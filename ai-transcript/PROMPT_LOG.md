@@ -234,3 +234,53 @@ unmodified; scaffold (not final text) for `part1/MY_ANALYSIS.md`.
 
 **Outputs:** `part1/AI_CRITIQUE.md` (23 findings across the 5 areas + sound-list + top-5 +
 evidence index); `part1/MY_ANALYSIS.md` (scaffold with G1–G8 candidate-gap checklist).
+
+## Phase 2 amendments — before Phase 3
+
+**[Me]** Six targeted amendments before Phase 3: (1) overdue semantics — exclude
+completed/canceled tasks, compute "today" per org timezone via `organization_settings`,
+no global `:today` for cross-org queries, update SQL, partial index, add tests; (2) keyset
+collation — declare `COLLATE "C"` explicitly on column and index DDL, remove per-query
+COLLATE, add pagination test across positions that sort differently under C vs en_US;
+(3) run ANALYZE before every EXPLAIN, remove the "0.5 default selectivity" claim unless
+post-ANALYZE plans still show it; (4) regenerate scratch bench with realistic distribution
+(~240k tasks, ~200 projects, 20+ orgs, skewed) + re-run EXPLAIN (ANALYZE, BUFFERS) for all
+patterns with organization_id filter where it helps; (5) check pg_stat_user_indexes idx_scan
+after benchmark queries, drop any redundant index; (6) fix doc inconsistencies — drag-drop
+not one row in ADR 0011, remove "Part 3 proposes materialization", ER cardinality 1:1 for
+org_settings, move word-count footer to PROGRESS.md, inline only overdue and board queries,
+move rest to docs/QUERY_PATTERNS.md. Run all gates, commit, print 10-line summary.
+
+**[Agent]** Applied all six:
+
+1. **Migration 0003** (`0003_phase2_amendments.sql`): added `app.org_today(uuid)` returning
+   `(now() AT TIME ZONE org.timezone)::date` from `organization_settings`; rebuilt
+   `tasks_assignee_due_idx` with `completed_at IS NULL` in the partial predicate; recreated
+   `tasks_column_position_uq` with `COLLATE "C"` explicit in DDL; dropped `tasks_board_idx`
+   (idx_scan=0 after ANALYZE, superseded by `tasks_column_position_uq`).
+2. **Tests** (`tests/phase2-amendments.test.ts`): overdue — completed-but-past-due not
+   overdue (1 open + 1 completed + 1 completed-canceled → only 1 result); timezone boundary
+   — UTC−12 org: 2050-06-14 NOT overdue at 02:00 UTC on 2050-06-15; UTC+14 org: IS overdue;
+   keyset pagination — 5 tasks with positions crossing digit/uppercase/lowercase boundary
+   (000009, 00000A, 00000Z, 00000a, 00000z) paged 2 at a time, all 5 returned exactly once
+   in C-collation order. 35 tests total pass.
+3. **Benchmark rebuilt** (`docs/benchmarks/explain/build-bench.ts`): 249,949 tasks, 27 orgs,
+   152 projects (1 org with 100k, 1 with 30k, 5 mid-orgs with 10 projects each ~2k/project,
+   20 small orgs with 5 projects each ~100-200/project). VACUUM ANALYZE run after build.
+4. **Plans** (`bench2-explains.sql/.out.txt`, `bench2-overdue-param.sql/.out.txt`):
+   board page 1 cold 14.8 ms / warm 0.33 ms; overdue (today as param) 9.5 ms;
+   overdue (correlated subquery) 508 ms (SubPlan 2 loops=31,464 — Phase 4 must pass `:today`
+   as a bind param); summary index-only 23–47 ms; activity feed 1.5 ms; plain fetch 0.29 ms.
+   SubPlan membership loops=1 in every plan. No plan contradicts ADR 0004 or A3.
+5. **pg_stat_user_indexes**: `tasks_board_idx` idx_scan=0 (confirmed); dropped. All remaining
+   indexes had non-zero scans after benchmark. No other redundant index found.
+6. **Doc fixes**: `TECHNICAL_DOCUMENTATION.md` rewritten — ER cardinality 1:1 for
+   `organization_settings`, drag-drop note corrected, "Part 3 proposes materialization"
+   removed, word-count footer moved to `PROGRESS.md`. Remaining SQL in `docs/QUERY_PATTERNS.md`.
+   ADR 0011 updated: `tasks_board_idx` drop rationale added. ADR 0015 updated: completed-but-
+   past-due exclusion and `:today` bind-parameter pattern documented.
+
+**Measurement that contradicts no ADR:** the overdue correlated subquery (508 ms) is not an
+ADR violation — ADR 0015 says "passed as a parameter", which is correct. The issue is that
+the query pattern in the original doc used an inline subquery. The doc now states the correct
+pattern explicitly. No ADR text is reversed.

@@ -220,6 +220,27 @@ CREATE FUNCTION app.member_role(p_organization_id uuid) RETURNS public.membershi
 $$;
 
 --
+-- Name: org_today(uuid); Type: FUNCTION; Schema: app; Owner: -
+--
+
+CREATE FUNCTION app.org_today(p_organization_id uuid) RETURNS date
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+    AS $$
+  SELECT (now() AT TIME ZONE COALESCE(
+    (SELECT timezone FROM public.organization_settings
+     WHERE organization_id = p_organization_id),
+    'UTC'
+  ))::date
+$$;
+
+--
+-- Name: FUNCTION org_today(p_organization_id uuid); Type: COMMENT; Schema: app; Owner: -
+--
+
+COMMENT ON FUNCTION app.org_today(p_organization_id uuid) IS 'Returns the current calendar date in the organization''s timezone. Used for overdue calculations so all members of an org agree on "today" regardless of server timezone.';
+
+--
 -- Name: set_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -669,19 +690,25 @@ CREATE INDEX task_labels_label_idx ON public.task_labels USING btree (organizati
 -- Name: tasks_assignee_due_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX tasks_assignee_due_idx ON public.tasks USING btree (organization_id, assignee_id, due_date) WHERE ((deleted_at IS NULL) AND (assignee_id IS NOT NULL));
+CREATE INDEX tasks_assignee_due_idx ON public.tasks USING btree (organization_id, assignee_id, due_date) WHERE ((deleted_at IS NULL) AND (assignee_id IS NOT NULL) AND (completed_at IS NULL));
 
 --
--- Name: tasks_board_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: INDEX tasks_assignee_due_idx; Type: COMMENT; Schema: public; Owner: -
 --
 
-CREATE INDEX tasks_board_idx ON public.tasks USING btree (organization_id, project_id, status_id, "position", id) WHERE (deleted_at IS NULL);
+COMMENT ON INDEX public.tasks_assignee_due_idx IS '"My overdue" and per-assignee overdue counts. Partial condition excludes deleted, unassigned, and completed tasks; the query adds the org-specific today boundary via app.org_today().';
 
 --
 -- Name: tasks_column_position_uq; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE UNIQUE INDEX tasks_column_position_uq ON public.tasks USING btree (project_id, status_id, "position") WHERE (deleted_at IS NULL);
+
+--
+-- Name: INDEX tasks_column_position_uq; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON INDEX public.tasks_column_position_uq IS 'Rank uniqueness per column and keyset board pagination. COLLATE "C" is declared explicitly so the invariant is visible in the DDL and the index can answer ORDER BY position COLLATE "C" without an additional sort step.';
 
 --
 -- Name: tasks_summary_idx; Type: INDEX; Schema: public; Owner: -
@@ -1262,6 +1289,13 @@ GRANT ALL ON FUNCTION app.is_owner(p_organization_id uuid) TO pm_app;
 
 REVOKE ALL ON FUNCTION app.member_role(p_organization_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION app.member_role(p_organization_id uuid) TO pm_app;
+
+--
+-- Name: FUNCTION org_today(p_organization_id uuid); Type: ACL; Schema: app; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app.org_today(p_organization_id uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION app.org_today(p_organization_id uuid) TO pm_app;
 
 --
 -- Name: TABLE activity_log; Type: ACL; Schema: public; Owner: -

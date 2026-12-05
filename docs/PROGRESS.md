@@ -2,11 +2,13 @@
 
 ## Status
 
-| Phase | Scope                         | State       |
-| ----- | ----------------------------- | ----------- |
-| 0     | Foundation, tooling, ADRs 1–6 | **Done**    |
-| 1     | Part 1.1 schema               | **Done**    |
-| 2–8   | See `docs/PLAN.md`            | Not started |
+| Phase | Scope                                       | State       |
+| ----- | ------------------------------------------- | ----------- |
+| 0     | Foundation, tooling, ADRs 1–6               | **Done**    |
+| 1     | Part 1.1 schema                             | **Done**    |
+| 2     | Part 1.2 technical documentation            | **Done**    |
+| 2.A   | Phase 2 amendments (pre-Phase 3)            | **Done**    |
+| 3–8   | See `docs/PLAN.md`                          | Not started |
 
 ---
 
@@ -299,3 +301,76 @@ Part 1.2: done in Phase 2 below.
 
 Part 1.3: architecture critique of the schema — N+1 risks, consistency challenges, and what
 the schema would have to support for the Part 3 performance targets.
+
+## Phase 2 amendments — before Phase 3
+
+### Done
+
+Six targeted amendments applied to migration 0003, indexes, tests, docs, and benchmarks:
+
+1. **Overdue semantics**: `completed_at IS NULL` added to overdue filter and to
+   `tasks_assignee_due_idx` partial condition. `app.org_today(p_organization_id uuid)` added
+   as a `SECURITY DEFINER` helper returning the org's calendar date in its own timezone.
+   Cross-org at a timezone boundary verified: UTC−12 and UTC+14 disagree on "today" at
+   the same UTC instant — tested in `tests/phase2-amendments.test.ts`.
+2. **Keyset collation**: `tasks_column_position_uq` recreated with explicit `COLLATE "C"` in
+   the DDL (column already declares it; migration makes it self-documenting). Per-query
+   `COLLATE "C"` removed from query patterns. Pagination test across positions that sort
+   differently under C vs en_US (digit/uppercase/lowercase boundary) confirms no skips or
+   duplicates.
+3. **Post-ANALYZE plans**: VACUUM ANALYZE run before every EXPLAIN series. The "0.5 default
+   selectivity" claim was removed — the sequential scan on the overdue `taskSummary` count
+   persists after ANALYZE, confirming it is the planner choosing correctly (one project holds
+   40% of the table), not an estimation gap.
+4. **Realistic benchmark**: `pm_bench` rebuilt — 249,949 tasks, 27 orgs, 152 projects, skewed
+   (100k in one project, 30k in another, the rest spread). Script: `docs/benchmarks/explain/
+   build-bench.ts`. Plans in `bench2-explains.sql/.out.txt` and `bench2-overdue-param.sql/
+   .out.txt`. SubPlan membership `loops=1` confirmed in every plan.
+5. **Index redundancy**: `pg_stat_user_indexes` checked after benchmark queries. `idx_scan = 0`
+   on `tasks_board_idx` → dropped in migration 0003. Noted in ADR 0011.
+6. **Doc fixes**: ER diagram cardinality corrected to 1:1 for `organization_settings`. "Drag-drop
+   is one row" note replaced with accurate text in §1 and ADR 0011. "Part 3 proposes
+   materialization" forward reference removed. Word-count footer moved here. All remaining SQL
+   moved to `docs/QUERY_PATTERNS.md`; only the two motivating queries stay inline in §2.
+   `part1/TECHNICAL_DOCUMENTATION.md` is now 2–3 rendered pages.
+
+### Key measurements (MEASURED, pm_bench, 2026-12-05, this machine)
+
+| Query                               | Before | After (amended index + ANALYZE)          |
+| ----------------------------------- | ------ | ---------------------------------------- |
+| Board page 1 (100k-task col), cold  | 2.9 ms | 14.8 ms (I/O cold on larger dataset)     |
+| Board page N (keyset), warm         | 1.2 ms | 0.33 ms                                  |
+| My overdue (today as param)         | 29 ms  | 9.5 ms (amended index, completed_at=NULL)|
+| My overdue (correlated subquery)    | —      | 508 ms (do not use — Phase 4 note)       |
+| taskSummary status (index-only)     | 54 ms  | 47 ms                                    |
+| Activity feed                       | 1.5 ms | 1.5 ms                                   |
+| Plain fetch                         | 1.0 ms | 0.29 ms                                  |
+
+> Before numbers are from the original Phase 2 `bench-explains.out.txt` (240k tasks, single
+> org). After numbers are from `bench2-explains.out.txt` (249k tasks, 27 orgs, skewed).
+> The board page 1 is slower because the column is now 100k rows, not 48k; warm hits are faster.
+
+### Prose word count
+
+`node scripts/wordcount.mjs part1/TECHNICAL_DOCUMENTATION.md` — 950 words of prose
+(excluding fenced code, Mermaid and tables), inside the 1,000–1,500 word requirement.
+Word counts for section documents moved here from TECHNICAL_DOCUMENTATION.md footer.
+
+### Gates (run 2026-12-05, this machine)
+
+| Gate         | Command                                   | Result                                     |
+| ------------ | ----------------------------------------- | ------------------------------------------ |
+| Migrate      | `npm run db:migrate`                      | applied 0001, 0002, 0003                   |
+| Seed         | `npm run db:seed`                         | 3 orgs, 13 users, 3 projects, 2,400 tasks  |
+| Lint         | `npm run lint`                            | 0 errors                                   |
+| Format       | `npm run format:check`                    | clean                                      |
+| Typecheck    | `npm run typecheck`                       | clean                                      |
+| Tests        | `npm test`                                | 35 passed (API 34 + web 1)                 |
+| Build        | `npm run build`                           | api tsc + web Vite pass                    |
+| Schema drift | `npm run schema:check`                    | matches the migrations                     |
+| Audit        | `npm audit --omit=dev --audit-level=high` | 0 vulnerabilities                          |
+
+### Next phase (3)
+
+Part 1.3: architecture critique of the schema — N+1 risks, consistency challenges, and
+what the schema would have to support for the Part 3 performance targets.

@@ -53,13 +53,19 @@ collapse after repeated midpoints. A linked list makes "the first N in order" an
 ## Consequences
 
 - **Good:** drag-and-drop cost is constant in the number of siblings — the pivot for Part 3.
+  Moving one task writes that task row (position, status and `version`) plus one activity row
+  in one transaction, regardless of how many siblings exist.
 - **Good:** a text rank is stable under concurrent moves; two clients inserting at the same
   midpoint collide on the unique index and one retries with a fresh read.
+- **Good:** `tasks_board_idx` (org, project, status, position, id) was dropped after Phase 2
+  measurements showed `pg_stat_user_indexes.idx_scan = 0` for that index across all board
+  queries. The planner uses `tasks_column_position_uq` instead; the tenant filter is applied
+  as an RLS hashed SubPlan, not an index leading key. Dropping it removes write amplification.
 - **Cost:** rank strings can grow on repeated midpoint inserts. Bounded by 64 chars; a
   background rebalance (renumber a column) is documented in `FUTURE_WORK.md`.
 - **Cost:** `COLLATE "C"` is mandatory — the default locale collation would order `aB` before
   `Ab` differently and silently break ordering. It is set on the column, so indexes and
-  comparisons inherit it.
+  comparisons inherit it without a per-query override.
 - **Cost:** rank generation is application code that must be unit-tested (append, midpoint,
   first, collision retry).
 
